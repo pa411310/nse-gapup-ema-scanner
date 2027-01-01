@@ -1,0 +1,168 @@
+name: NSE Gap-Up & EMA Daily Scanner
+
+on:
+  schedule:
+    # Mon-Fri 5:18 PM IST (irregular minute avoids :00/:15/:30/:45 queue delay)
+    - cron: "18 17 * * 1-5"
+      timezone: "Asia/Kolkata"
+  workflow_dispatch:
+    inputs:
+      scan_mode:
+        description: "ALL_NSE (2000+ EQ stocks) or NIFTY500"
+        required: false
+        default: "ALL_NSE"
+
+permissions:
+  contents: write
+  issues: write
+
+concurrency:
+  group: gapup-ema-scanner
+  cancel-in-progress: false
+
+jobs:
+  scan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    env:
+      TZ: "Asia/Kolkata"
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Set up Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
+          cache: "pip"
+
+      - name: Install dependencies
+        run: pip install -r requirements.txt
+
+      - name: Run Gap-Up & 9/15 EMA Scanner
+        env:
+          SCAN_MODE: ${{ github.event.inputs.scan_mode || 'ALL_NSE' }}
+          GAP_PCT: "5.0"
+          EMA_TOLERANCE_PCT: "1.5"
+          MAX_TRACK_DAYS: "25"
+          ENABLE_N500_EMA_CROSS: "true"
+          MAX_NEWS_LOOKUPS: "25"
+        run: python gap_up_scanner.py
+
+      - name: Save updated watchlist & reports
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add watchlist.json REPORT.md failed_symbols.csv
+          if git diff --cached --quiet; then
+            echo "No state changes to commit."
+          else
+            git commit -m "chore: daily gap-up scan report [skip ci]"
+            git pull --rebase
+            git push
+          fi
+
+      - name: Send GitHub Notification (Issue + Assign + @mention)
+        uses: actions/github-script@v9
+        env:
+          # "true" = quiet divase pan confirmation Issue aave | "false" = khali signal aave tyare
+          NOTIFY_QUIET_DAYS: "true"
+        with:
+          script: |
+            const fs = require('node:fs');
+            const reportPath = 'REPORT.md';
+            if (!fs.existsSync(reportPath)) {
+              core.warning('REPORT.md not found; skipping GitHub Issue notification.');
+              return;
+            }
+
+            const report = fs.readFileSync(reportPath, 'utf8');
+            const owner = context.repo.owner;
+            const repo = context.repo.repo;
+            const branch = (context.ref || 'refs/heads/main').replace('refs/heads/', '');
+
+            const dateMatch = report.match(/Daily Report \((\d{4}-\d{2}-\d{2})\)/);
+            const candleDate = dateMatch ? dateMatch[1] : new Date().toISOString().slice(0, 10);
+
+            const getCount = (num) => {
+              const m = report.match(new RegExp(`^##\\s+${num}\\..*\\((\\d+)\\)\\s*$`, 'm'));
+              return m ? Number(m[1]) : 0;
+            };
+
+            const gapUp = getCount('1');
+            const bounce = getCount('2');
+            const watch = getCount('3');
+            const exit = getCount('4');
+            const broken = getCount('5');
+            const n500Cross = getCount('6');
+
+            const hasGapSignal = (gapUp + bounce + watch + exit + broken) > 0;
+            const notifyQuiet = (process.env.NOTIFY_QUIET_DAYS || 'true').toLowerCase() === 'true';
+
+            if (!hasGapSignal && !notifyQuiet) {
+              core.info('Quiet day and NOTIFY_QUIET_DAYS=false; skipping issue notification.');
+              return;
+            }
+
+            const statusPrefix = hasGapSignal ? '📊' : 'ℹ️';
+            const issueTitle = `${statusPrefix} ${candleDate} | GapUp: ${gapUp} | Bounce: ${bounce} | Watch: ${watch} | Exit: ${exit}`;
+
+            const MAX_BODY = 58000;
+            const reportLink = `https://github.com/${owner}/${repo}/blob/${branch}/REPORT.md`;
+            const failedLink = `https://github.com/${owner}/${repo}/blob/${branch}/failed_symbols.csv`;
+            const trimmedReport = report.length > MAX_BODY
+              ? `${report.slice(0, MAX_BODY)}\n\n---\n_Report truncated (GitHub 65,536-char limit). Full report: ${reportLink}_`
+              : report;
+
+            const body = [
+              `@${owner} — Daily NSE Gap-Up & 9/15 EMA scan complete.`,
+              `**Summary:** GapUp: \`${gapUp}\` | Bounce: \`${bounce}\` | Watch: \`${watch}\` | Exit: \`${exit}\` | Broken: \`${broken}\` | N500 9×15 Cross: \`${n500Cross}\``,
+              `[Full REPORT.md](${reportLink}) · [failed_symbols.csv](${failedLink})`,
+              '',
+              '---',
+              '',
+              trimmedReport,
+            ].join('\n');
+
+            const { data: openIssues } = await github.rest.issues.listForRepo({
+              owner,
+              repo,
+              state: 'open',
+              labels: 'daily-report',
+              per_page: 30,
+            });
+
+            // Same candle date par re-run thay to duplicate Issue banava badle comment mukse
+            const existingToday = openIssues.find((it) => !it.pull_request && it.title.includes(candleDate));
+            if (existingToday) {
+              await github.rest.issues.createComment({
+                owner,
+                repo,
+                issue_number: existingToday.number,
+                body: `🔄 Re-run update for **${candleDate}**\n\n${body}`,
+              });
+              core.info(`Updated existing issue #${existingToday.number}`);
+              return;
+            }
+
+            // Issues tab clean rakhva agalna divas na open daily-report Issues bandh karse
+            for (const oldIssue of openIssues) {
+              if (!oldIssue.pull_request) {
+                await github.rest.issues.update({
+                  owner,
+                  repo,
+                  issue_number: oldIssue.number,
+                  state: 'closed',
+                });
+              }
+            }
+
+            const { data: created } = await github.rest.issues.create({
+              owner,
+              repo,
+              title: issueTitle,
+              body,
+              assignees: [owner],
+              labels: ['daily-report'],
+            });
+            core.info(`Created notification issue #${created.number}: ${created.html_url}`);
