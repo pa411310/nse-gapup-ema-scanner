@@ -1,0 +1,555 @@
+{
+  "last_scan_date": "2027-01-01",
+  "stocks": {
+    "AARNAV": {
+      "days_tracked": 6,
+      "gap_close_pct": 5.46,
+      "gap_date": "2026-12-23",
+      "gap_high": 38.74,
+      "gap_low": 34.5,
+      "gap_open_pct": 5.05,
+      "last_alert": {
+        "ema_bounce": "2027-01-01"
+      },
+      "status": "ACTIVE_HOLD",
+      "swing_low": 32.25
+    },
+    "ABMINTLLTD": {
+      "days_tracked": 0,
+      "gap_close_pct": 9.98,
+      "gap_date": "2027-01-01",
+      "gap_high": 43.75,
+      "gap_low": 42.0,
+      "gap_open_pct": 5.58,
+      "last_alert": {
+        "fresh_gap_up": "2027-01-01"
+      },
+      "status": "WATCH_PULLBACK",
+      "swing_low": 42.0
+    },
+    "ADVENZYMES": {
+      "days_tracked": 8,
+      "gap_close_pct": 5.25,
+      "gap_date": "2026-12-21",
+      "gap_high": 310.5,
+      "gap_low": 303.0,
+      "gap_open_pct": 6.04,
+      "last_alert": {
+        "ema_bounce": "2027-01-01"
+      },
+      "status": "ACTIVE_HOLD",
+      "swing_low": 290.25
+    },
+    "ADVIKCA": {
+      "days_tracked": 0,
+      "gap_close_pct": 6.33,
+      "gap_date": "2027-01-01",
+      "gap_high": 0.85,
+      "gap_low": 0.8,
+      "gap_open_pct": 5.06,
+      "last_alert": {
+        "fresh_gap_up": "2027-01-01"
+      },
+      "status": "WATCH_PULLBACK",
+      "swing_low": 0.8
+    },
+    "ASSAMENT": {
+      "days_tracked": 0,
+      "gap_close_pct": 6.4,
+      "gap_date": "2026-12-31",
+      "gap_high": 857.0,
+      "gap_low": 829.9,
+      "gap_open_pct": 7.31,
+      "last_alert": {
+        "fresh_gap_up": "2026-12-31"
+      },
+      "status": "WATCH_PULLBACK",
+      "swing_low": 829.9
+    },
+    "ASTAR": {
+      "days_tracked": 1,
+      "gap_close_pct": 5.34,
+      "gap_date": "2026-12-31",
+      "gap_high": 659.9,
+      "gap_low": 620.0,
+      "gap_open_pct": 7.98,
+      "last_alert": {
+        "ema_exit": "2027-01-01"
+      },
+      "status": "WATCH_PULLBACK",
+      "swing_low": 616.0
+    },
+    "AVROIND": {
+      "days_tracked": 8,
+      "gap_close_pct": 5.7,
+      "gap_date": "2026-12-21",
+      "gap_high": 5.4,
+      "gap_low": 4.78,
+      "gap_open_pct": 5.91,
+      "last_alert": {
+        "ema_bounce": "2027-01-01"
+      },
+      "status": "ACTIVE_HOLD",
+      "swing_low": 4.78
+    },
+    "BAJEL": {
+      "days_tracked": 0,
+      "gap_close_pct": 11.18,
+      "gap_date": "2027-01-01",
+      "gap_high": 147.19,
+      "gap_low": 130.75,
+      "gap_open_pct": 5.46,
+      "last_alert": {
+        "fresh_gap_up": "2027-01-01"
+      },
+      "status": "WATCH_PULLBACK",
+      "swing_low": 130.75
+    },
+    "BANARBEADS": {
+      "days_tracked": 0,
+      "gap_close_pct": 5.57,
+      "gap_date": "2027-01-01",
+      "gap_high": 120.0,
+      "gap_low": 112.0,
+      "gap_open_pct": 6.26,
+      "last_alert": {
+        "fresh_gap_up": "2027-01-01"
+      },
+      "status": "WATCH_PULLBACK",
+      "swing_low": 112.0
+    },
+    "BCONCEPTS": {
+      "days_tracked": 0,
+      "gap_close_pct": 9.53,
+      "gap_date": "2027-01-01",
+      "gap_high": 99.0,
+      "gap_low": 89.12,
+      "gap_open_pct": 11.84,
+      "last_alert": {
+        "fresh_gap_up": "2027-01-01"
+      },
+      "status": "WATCH_PULLBACK",
+      "swing_low": 89.12
+    },
+    "BELRISE": {
+      "days_tracked": 8,
+      "gap_close_pct": 15.46,
+      "gap_date": "2026-12-21",
+      "gap_high": 283.4,
+      "gap_low": 250.0,
+      "gap_open_pct": 6.52,
+      "last_alert": {
+        "ema_touch": "2027-01-01"
+      },
+      "status": "WATCH_PULLBACK",
+      "swing_low": 250.0
+    },
+    "BONLON": {
+      "days_tracked": 4,
+      "gap_close_pct": 8.11,
+      "gap_date": "2026-12-28",
+      "gap_high": 30.2,
+      "gap_low": 27.7,
+      "gap_open_pct": 5.66,
+      "last_alert": {
+        "ema_bounce": "2027-01-01"
+      },
+      "status": "ACTIVE_HOLD",
+      "swing_low": 27.7
+    },
+    "BSE": {
+      "days_tracked": 9,
+      "gap_close_pct": 9.21,
+      "gap_date": "2026-12-18",
+      "gap_high": 4328.0,
+      "gap_low": 4078.8,
+      "gap_open_pct": 5.61,
+      "last_alert": {
+        "ema_bounce": "2027-01-01"
+      },
+      "status": "ACTIVE_HOLD",
+      "swing_low": 3966.0
+    },
+    "CGCL": {
+      "days_tracked": 6,
+      "gap_close_pct": 13.42,
+      "gap_date": "2026-12-23",
+      "gap_high": 229.5,
+      "gap_low": 209.0,
+      "gap_open_pct": 5.0,
+      "last_alert": {
+        "ema_touch": "2027-01-01"
+      },
+      "status": "WATCH_PULLBACK",
+      "swing_low": 208.36
+    },
+    "CORDSCABLE": {
+      "days_tracked": 4,
+      "gap_close_pct": 5.76,
+      "gap_date": "2026-12-28",
+      "gap_high": 309.6,
+      "gap_low": 291.4,
+      "gap_open_pct": 5.65,
+      "last_alert": {
+        "ema_touch": "2027-01-01"
+      },
+      "status": "WATCH_PULLBACK",
+      "swing_low": 276.2
+    },
+    "GRAVISSHO": {
+      "days_tracked": 4,
+      "gap_close_pct": 5.08,
+      "gap_date": "2026-12-28",
+      "gap_high": 30.34,
+      "gap_low": 28.55,
+      "gap_open_pct": 6.27,
+      "last_alert": {},
+      "status": "WATCH_PULLBACK",
+      "swing_low": 28.5
+    },
+    "GYFTR": {
+      "days_tracked": 1,
+      "gap_close_pct": 10.38,
+      "gap_date": "2026-12-31",
+      "gap_high": 203.0,
+      "gap_low": 175.0,
+      "gap_open_pct": 5.64,
+      "last_alert": {
+        "ema_exit": "2027-01-01"
+      },
+      "status": "WATCH_PULLBACK",
+      "swing_low": 175.0
+    },
+    "HINDCOPPER": {
+      "days_tracked": 1,
+      "gap_close_pct": 6.91,
+      "gap_date": "2026-12-31",
+      "gap_high": 387.75,
+      "gap_low": 368.15,
+      "gap_open_pct": 8.32,
+      "last_alert": {
+        "ema_bounce": "2027-01-01"
+      },
+      "status": "ACTIVE_HOLD",
+      "swing_low": 363.8
+    },
+    "INDOTECH": {
+      "days_tracked": 6,
+      "gap_close_pct": 10.0,
+      "gap_date": "2026-12-23",
+      "gap_high": 2182.5,
+      "gap_low": 2057.4,
+      "gap_open_pct": 6.93,
+      "last_alert": {
+        "ema_touch": "2027-01-01"
+      },
+      "status": "WATCH_PULLBACK",
+      "swing_low": 2057.0
+    },
+    "JAGSNPHARM": {
+      "days_tracked": 8,
+      "gap_close_pct": 6.07,
+      "gap_date": "2026-12-21",
+      "gap_high": 230.01,
+      "gap_low": 204.99,
+      "gap_open_pct": 11.66,
+      "last_alert": {
+        "ema_bounce": "2027-01-01"
+      },
+      "status": "ACTIVE_HOLD",
+      "swing_low": 204.2
+    },
+    "JUBLINGREA": {
+      "days_tracked": 5,
+      "gap_close_pct": 14.89,
+      "gap_date": "2026-12-24",
+      "gap_high": 691.85,
+      "gap_low": 620.9,
+      "gap_open_pct": 9.27,
+      "last_alert": {
+        "ema_bounce": "2027-01-01"
+      },
+      "status": "ACTIVE_HOLD",
+      "swing_low": 606.1
+    },
+    "KIRANVYPAR": {
+      "days_tracked": 0,
+      "gap_close_pct": 8.67,
+      "gap_date": "2027-01-01",
+      "gap_high": 219.0,
+      "gap_low": 198.25,
+      "gap_open_pct": 6.08,
+      "last_alert": {
+        "fresh_gap_up": "2027-01-01"
+      },
+      "status": "WATCH_PULLBACK",
+      "swing_low": 198.25
+    },
+    "LANCORHOL": {
+      "days_tracked": 1,
+      "gap_close_pct": 6.47,
+      "gap_date": "2026-12-31",
+      "gap_high": 30.18,
+      "gap_low": 28.31,
+      "gap_open_pct": 6.47,
+      "last_alert": {
+        "ema_touch": "2027-01-01"
+      },
+      "status": "WATCH_PULLBACK",
+      "swing_low": 28.31
+    },
+    "LPDC": {
+      "days_tracked": 8,
+      "gap_close_pct": 6.24,
+      "gap_date": "2026-12-21",
+      "gap_high": 5.84,
+      "gap_low": 5.1,
+      "gap_open_pct": 10.4,
+      "last_alert": {
+        "ema_bounce": "2027-01-01"
+      },
+      "status": "ACTIVE_HOLD",
+      "swing_low": 5.07
+    },
+    "MADHUCON": {
+      "days_tracked": 8,
+      "gap_close_pct": 5.47,
+      "gap_date": "2026-12-21",
+      "gap_high": 5.17,
+      "gap_low": 4.7,
+      "gap_open_pct": 6.13,
+      "last_alert": {
+        "ema_touch": "2027-01-01"
+      },
+      "status": "WATCH_PULLBACK",
+      "swing_low": 4.5
+    },
+    "MCL": {
+      "days_tracked": 1,
+      "gap_close_pct": 8.22,
+      "gap_date": "2026-12-31",
+      "gap_high": 51.5,
+      "gap_low": 46.5,
+      "gap_open_pct": 7.67,
+      "last_alert": {
+        "ema_touch": "2027-01-01"
+      },
+      "status": "WATCH_PULLBACK",
+      "swing_low": 46.5
+    },
+    "MITSU": {
+      "days_tracked": 0,
+      "gap_close_pct": 8.13,
+      "gap_date": "2027-01-01",
+      "gap_high": 169.98,
+      "gap_low": 156.07,
+      "gap_open_pct": 12.26,
+      "last_alert": {
+        "fresh_gap_up": "2027-01-01"
+      },
+      "status": "WATCH_PULLBACK",
+      "swing_low": 156.07
+    },
+    "MOTISONS": {
+      "days_tracked": 3,
+      "gap_close_pct": 9.99,
+      "gap_date": "2026-12-29",
+      "gap_high": 7.82,
+      "gap_low": 7.3,
+      "gap_open_pct": 5.34,
+      "last_alert": {},
+      "status": "WATCH_PULLBACK",
+      "swing_low": 7.24
+    },
+    "NDLVENTURE": {
+      "days_tracked": 2,
+      "gap_close_pct": 13.46,
+      "gap_date": "2026-12-30",
+      "gap_high": 129.44,
+      "gap_low": 117.47,
+      "gap_open_pct": 7.82,
+      "last_alert": {
+        "ema_touch": "2027-01-01"
+      },
+      "status": "WATCH_PULLBACK",
+      "swing_low": 117.47
+    },
+    "NKIND": {
+      "days_tracked": 2,
+      "gap_close_pct": 6.86,
+      "gap_date": "2026-12-30",
+      "gap_high": 59.78,
+      "gap_low": 57.0,
+      "gap_open_pct": 7.84,
+      "last_alert": {
+        "ema_bounce": "2027-01-01"
+      },
+      "status": "ACTIVE_HOLD",
+      "swing_low": 55.1
+    },
+    "OCCLLTD": {
+      "days_tracked": 9,
+      "gap_close_pct": 9.19,
+      "gap_date": "2026-12-18",
+      "gap_high": 147.8,
+      "gap_low": 135.37,
+      "gap_open_pct": 5.75,
+      "last_alert": {
+        "ema_touch": "2027-01-01"
+      },
+      "status": "WATCH_PULLBACK",
+      "swing_low": 133.23
+    },
+    "PANCHMAHQ": {
+      "days_tracked": 2,
+      "gap_close_pct": 7.07,
+      "gap_date": "2026-12-30",
+      "gap_high": 247.5,
+      "gap_low": 226.0,
+      "gap_open_pct": 8.23,
+      "last_alert": {
+        "ema_touch": "2027-01-01"
+      },
+      "status": "WATCH_PULLBACK",
+      "swing_low": 226.0
+    },
+    "PBMPOLY": {
+      "days_tracked": 6,
+      "gap_close_pct": 7.08,
+      "gap_date": "2026-12-23",
+      "gap_high": 74.99,
+      "gap_low": 66.0,
+      "gap_open_pct": 7.54,
+      "last_alert": {},
+      "status": "WATCH_PULLBACK",
+      "swing_low": 61.1
+    },
+    "POLYCAB": {
+      "days_tracked": 1,
+      "gap_close_pct": 8.16,
+      "gap_date": "2026-12-31",
+      "gap_high": 7487.0,
+      "gap_low": 7140.5,
+      "gap_open_pct": 5.84,
+      "last_alert": {
+        "ema_touch": "2027-01-01"
+      },
+      "status": "WATCH_PULLBACK",
+      "swing_low": 7140.5
+    },
+    "PREMEXPLN": {
+      "days_tracked": 3,
+      "gap_close_pct": 6.72,
+      "gap_date": "2026-12-29",
+      "gap_high": 608.0,
+      "gap_low": 566.3,
+      "gap_open_pct": 10.15,
+      "last_alert": {
+        "ema_touch": "2027-01-01"
+      },
+      "status": "WATCH_PULLBACK",
+      "swing_low": 535.55
+    },
+    "SECURKLOUD": {
+      "days_tracked": 6,
+      "gap_close_pct": 9.93,
+      "gap_date": "2026-12-23",
+      "gap_high": 10.74,
+      "gap_low": 9.9,
+      "gap_open_pct": 9.83,
+      "last_alert": {
+        "ema_exit": "2027-01-01"
+      },
+      "status": "WATCH_PULLBACK",
+      "swing_low": 9.9
+    },
+    "SHARDUL": {
+      "days_tracked": 4,
+      "gap_close_pct": 8.0,
+      "gap_date": "2026-12-28",
+      "gap_high": 46.67,
+      "gap_low": 43.02,
+      "gap_open_pct": 5.74,
+      "last_alert": {},
+      "status": "WATCH_PULLBACK",
+      "swing_low": 40.41
+    },
+    "SHEMAROO": {
+      "days_tracked": 1,
+      "gap_close_pct": 5.0,
+      "gap_date": "2026-12-31",
+      "gap_high": 90.9,
+      "gap_low": 78.55,
+      "gap_open_pct": 10.33,
+      "last_alert": {
+        "ema_bounce": "2027-01-01"
+      },
+      "status": "ACTIVE_HOLD",
+      "swing_low": 76.12
+    },
+    "SHIVAMAUTO": {
+      "days_tracked": 0,
+      "gap_close_pct": 5.6,
+      "gap_date": "2027-01-01",
+      "gap_high": 11.49,
+      "gap_low": 10.62,
+      "gap_open_pct": 7.28,
+      "last_alert": {
+        "fresh_gap_up": "2027-01-01"
+      },
+      "status": "WATCH_PULLBACK",
+      "swing_low": 10.62
+    },
+    "TIERAMET": {
+      "days_tracked": 1,
+      "gap_close_pct": 11.45,
+      "gap_date": "2026-12-31",
+      "gap_high": 270.45,
+      "gap_low": 240.0,
+      "gap_open_pct": 7.83,
+      "last_alert": {},
+      "status": "WATCH_PULLBACK",
+      "swing_low": 230.0
+    },
+    "VIKASECO": {
+      "days_tracked": 0,
+      "gap_close_pct": 10.13,
+      "gap_date": "2027-01-01",
+      "gap_high": 0.88,
+      "gap_low": 0.81,
+      "gap_open_pct": 6.33,
+      "last_alert": {
+        "fresh_gap_up": "2027-01-01"
+      },
+      "status": "WATCH_PULLBACK",
+      "swing_low": 0.81
+    },
+    "VLEGOV": {
+      "days_tracked": 0,
+      "gap_close_pct": 9.08,
+      "gap_date": "2027-01-01",
+      "gap_high": 6.9,
+      "gap_low": 6.21,
+      "gap_open_pct": 8.12,
+      "last_alert": {
+        "fresh_gap_up": "2027-01-01"
+      },
+      "status": "WATCH_PULLBACK",
+      "swing_low": 6.21
+    },
+    "WHBRADY": {
+      "days_tracked": 0,
+      "gap_close_pct": 5.27,
+      "gap_date": "2026-12-31",
+      "gap_high": 499.0,
+      "gap_low": 499.0,
+      "gap_open_pct": 5.27,
+      "last_alert": {
+        "fresh_gap_up": "2026-12-31"
+      },
+      "status": "WATCH_PULLBACK",
+      "swing_low": 499.0
+    }
+  },
+  "updated_at": "2027-01-01 23:15 IST"
+}
