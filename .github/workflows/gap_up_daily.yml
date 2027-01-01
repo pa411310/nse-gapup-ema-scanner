@@ -1,29 +1,37 @@
-name: NSE Gap-Up & EMA Daily Scanner
+name: 1-Year Gap-Up Backtest
 
 on:
-  schedule:
-    # Mon-Fri 5:18 PM IST (irregular minute avoids :00/:15/:30/:45 queue delay)
-    - cron: "18 17 * * 1-5"
-      timezone: "Asia/Kolkata"
   workflow_dispatch:
     inputs:
       scan_mode:
-        description: "ALL_NSE (2000+ EQ stocks) or NIFTY500"
+        description: "ALL_NSE (2400+ EQ) or NIFTY500 (faster)"
         required: false
-        default: "ALL_NSE"
+        default: "NIFTY500"
+      min_gap_vol_ratio:
+        description: "Min Gap-Day Vol Ratio (0.0 = exact reel rules, 1.5 = volume filter)"
+        required: false
+        default: "0.0"
+      start_date:
+        description: "Start date YYYY-MM-DD (blank = last 12 months)"
+        required: false
+        default: "2026-01-01"
+      end_date:
+        description: "End date YYYY-MM-DD (blank = latest candle)"
+        required: false
+        default: "2026-12-31"
 
 permissions:
   contents: write
   issues: write
 
 concurrency:
-  group: gapup-ema-scanner
+  group: gapup-ema-backtest
   cancel-in-progress: false
 
 jobs:
-  scan:
+  backtest:
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    timeout-minutes: 30
     env:
       TZ: "Asia/Kolkata"
     steps:
@@ -39,130 +47,76 @@ jobs:
       - name: Install dependencies
         run: pip install -r requirements.txt
 
-      - name: Run Gap-Up & 9/15 EMA Scanner
+      - name: Run 1-Year Historical Backtest
         env:
-          SCAN_MODE: ${{ github.event.inputs.scan_mode || 'ALL_NSE' }}
+          SCAN_MODE: ${{ github.event.inputs.scan_mode || 'NIFTY500' }}
           GAP_PCT: "5.0"
           EMA_TOLERANCE_PCT: "1.5"
-          MAX_TRACK_DAYS: "25"
-          ENABLE_N500_EMA_CROSS: "true"
-          MAX_NEWS_LOOKUPS: "25"
-        run: python gap_up_scanner.py
+          MAX_WAIT_DAYS: "15"
+          MIN_GAP_VOL_RATIO: ${{ github.event.inputs.min_gap_vol_ratio || '0.0' }}
+          MIN_PRICE: "20.0"
+          MIN_AVG_TURNOVER_LAKHS: "50.0"
+          ENTRY_MODE: "NEXT_OPEN"
+          ROUND_TRIP_COST_PCT: "0.30"
+          START_DATE: ${{ github.event.inputs.start_date || '' }}
+          END_DATE: ${{ github.event.inputs.end_date || '' }}
+        run: python backtest_1yr.py
 
-      - name: Save updated watchlist & reports
+      - name: Save backtest CSV & Markdown report
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add watchlist.json REPORT.md failed_symbols.csv
+          git add BACKTEST_1YR.md backtest_1yr_trades.csv failed_backtest_symbols.csv
           if git diff --cached --quiet; then
-            echo "No state changes to commit."
+            echo "No backtest changes to commit."
           else
-            git commit -m "chore: daily gap-up scan report [skip ci]"
+            git commit -m "chore: 1-year gap-up backtest report [skip ci]"
             git pull --rebase
             git push
           fi
 
-      - name: Send GitHub Notification (Issue + Assign + @mention)
+      - name: Notify via GitHub Issue
         uses: actions/github-script@v9
-        env:
-          # "true" = quiet divase pan confirmation Issue aave | "false" = khali signal aave tyare
-          NOTIFY_QUIET_DAYS: "true"
         with:
           script: |
             const fs = require('node:fs');
-            const reportPath = 'REPORT.md';
-            if (!fs.existsSync(reportPath)) {
-              core.warning('REPORT.md not found; skipping GitHub Issue notification.');
+            if (!fs.existsSync('BACKTEST_1YR.md')) {
+              core.warning('BACKTEST_1YR.md missing');
               return;
             }
-
-            const report = fs.readFileSync(reportPath, 'utf8');
+            const report = fs.readFileSync('BACKTEST_1YR.md', 'utf8');
             const owner = context.repo.owner;
             const repo = context.repo.repo;
             const branch = (context.ref || 'refs/heads/main').replace('refs/heads/', '');
 
-            const dateMatch = report.match(/Daily Report \((\d{4}-\d{2}-\d{2})\)/);
-            const candleDate = dateMatch ? dateMatch[1] : new Date().toISOString().slice(0, 10);
+            const tradesM = report.match(/Total Trades \(Closed \/ Open EOD\) \| \*\*(\d+)\*\*/);
+            const winM = report.match(/Win Rate \| \*\*([\d.]+)%\*\*/);
+            const avgM = report.match(/Avg Net Return \/ Trade \| \*\*([+\-\d.]+)%\*\*/);
+            const pfM = report.match(/Profit Factor \| \*\*([\d.]+)\*\*/);
 
-            const getCount = (num) => {
-              const m = report.match(new RegExp(`^##\\s+${num}\\..*\\((\\d+)\\)\\s*$`, 'm'));
-              return m ? Number(m[1]) : 0;
-            };
-
-            const gapUp = getCount('1');
-            const bounce = getCount('2');
-            const watch = getCount('3');
-            const exit = getCount('4');
-            const broken = getCount('5');
-            const n500Cross = getCount('6');
-
-            const hasGapSignal = (gapUp + bounce + watch + exit + broken) > 0;
-            const notifyQuiet = (process.env.NOTIFY_QUIET_DAYS || 'true').toLowerCase() === 'true';
-
-            if (!hasGapSignal && !notifyQuiet) {
-              core.info('Quiet day and NOTIFY_QUIET_DAYS=false; skipping issue notification.');
-              return;
-            }
-
-            const statusPrefix = hasGapSignal ? '📊' : 'ℹ️';
-            const issueTitle = `${statusPrefix} ${candleDate} | GapUp: ${gapUp} | Bounce: ${bounce} | Watch: ${watch} | Exit: ${exit}`;
+            const title = `📈 1-Yr Backtest | Trades: ${tradesM ? tradesM[1] : 0} | Win: ${winM ? winM[1] : 0}% | Avg: ${avgM ? avgM[1] : 0}% | PF: ${pfM ? pfM[1] : 0}`;
+            const reportUrl = `https://github.com/${owner}/${repo}/blob/${branch}/BACKTEST_1YR.md`;
+            const csvUrl = `https://github.com/${owner}/${repo}/blob/${branch}/backtest_1yr_trades.csv`;
 
             const MAX_BODY = 58000;
-            const reportLink = `https://github.com/${owner}/${repo}/blob/${branch}/REPORT.md`;
-            const failedLink = `https://github.com/${owner}/${repo}/blob/${branch}/failed_symbols.csv`;
-            const trimmedReport = report.length > MAX_BODY
-              ? `${report.slice(0, MAX_BODY)}\n\n---\n_Report truncated (GitHub 65,536-char limit). Full report: ${reportLink}_`
+            const trimmed = report.length > MAX_BODY
+              ? `${report.slice(0, MAX_BODY)}\n\n---\n_Truncated. Full table: ${reportUrl}_`
               : report;
 
             const body = [
-              `@${owner} — Daily NSE Gap-Up & 9/15 EMA scan complete.`,
-              `**Summary:** GapUp: \`${gapUp}\` | Bounce: \`${bounce}\` | Watch: \`${watch}\` | Exit: \`${exit}\` | Broken: \`${broken}\` | N500 9×15 Cross: \`${n500Cross}\``,
-              `[Full REPORT.md](${reportLink}) · [failed_symbols.csv](${failedLink})`,
+              `@${owner} — 1-Year Gap-Up & 9/15 EMA Backtest complete.`,
+              `[Full BACKTEST_1YR.md](${reportUrl}) · [Excel CSV (all trades)](${csvUrl})`,
               '',
               '---',
               '',
-              trimmedReport,
+              trimmed,
             ].join('\n');
 
-            const { data: openIssues } = await github.rest.issues.listForRepo({
+            await github.rest.issues.create({
               owner,
               repo,
-              state: 'open',
-              labels: 'daily-report',
-              per_page: 30,
-            });
-
-            // Same candle date par re-run thay to duplicate Issue banava badle comment mukse
-            const existingToday = openIssues.find((it) => !it.pull_request && it.title.includes(candleDate));
-            if (existingToday) {
-              await github.rest.issues.createComment({
-                owner,
-                repo,
-                issue_number: existingToday.number,
-                body: `🔄 Re-run update for **${candleDate}**\n\n${body}`,
-              });
-              core.info(`Updated existing issue #${existingToday.number}`);
-              return;
-            }
-
-            // Issues tab clean rakhva agalna divas na open daily-report Issues bandh karse
-            for (const oldIssue of openIssues) {
-              if (!oldIssue.pull_request) {
-                await github.rest.issues.update({
-                  owner,
-                  repo,
-                  issue_number: oldIssue.number,
-                  state: 'closed',
-                });
-              }
-            }
-
-            const { data: created } = await github.rest.issues.create({
-              owner,
-              repo,
-              title: issueTitle,
+              title,
               body,
               assignees: [owner],
-              labels: ['daily-report'],
+              labels: ['backtest-1yr'],
             });
-            core.info(`Created notification issue #${created.number}: ${created.html_url}`);
