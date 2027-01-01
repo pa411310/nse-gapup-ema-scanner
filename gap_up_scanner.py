@@ -1,22 +1,21 @@
 #!/usr/bin/env python3
 """
-NSE Positive Gap-Up + 9/15 EMA Cross & Pullback Scanner (v2)
-Fixes vs v1 (based on live Run #1 on 2027-01-01):
-  1. Strict today-only candle check (last_dt < latest_market_date) -> eliminates 1-day stale gap-ups.
-  2. Penny/illiquid filter (MIN_PRICE=₹20, MIN_AVG_TURNOVER_LAKHS=₹50L 20d avg) for new signals;
-     existing watchlist entries still get exit / gap-broken cleanup + audit count shown.
-  3. Smarter RISK_KEYWORDS (no false-positive on positive order wins), positive CATALYST_KEYWORDS,
-     cleaner RSS query (handles BSE exchange collision), SEO-noise filter, and title-relevance check.
+NSE Positive Gap-Up + 9/15 EMA Cross & Pullback Scanner (v3)
+Upgrades vs v2 (based on live 2026 Nifty 500 backtest findings):
+  1. InitRisk% filter & badge (default MAX_INIT_RISK_PCT=8.0%): measures (CMP - SwingLow) / CMP.
+     Prevents taking stretched 17%-32% SL gap-ups (AVANTIFEED/WELCORP/KALYANKJIL).
+  2. Climax volume warning (default CLIMAX_VOL_RATIO=7.0x): tracks gap_vol_ratio in watchlist.json
+     (auto-backfills older entries) and flags 7x+ single-day news climax spikes.
+  3. Setup Grading (Grade A = Risk<=8% & GapVolX<7x | B = one warning | C = both warnings)
+     + clean sorting (Grade A first, then [N500], then tightest risk).
+  4. Illustrative position-sizing helper (PORTFOLIO_CAPITAL=₹1L, MAX_SLOTS=10, RISK_PCT=1%)
+     showing estimated Qty per signal (0 if share price > slot budget).
+  5. Optional STRICT_SKIP_HIGH_RISK=true to hide >MAX_INIT_RISK_PCT alerts completely
+     (default false so nothing is hidden from view).
 
-- Universe: ALL NSE Mainboard (EQ series) via EQUITY_L.csv, with Nifty 500 tagging & fallback.
-- Zero silent drops: 3-pass download retry (chunk 50 -> chunk 10 -> single Ticker) + failed_symbols.csv audit.
-- Alerts:
-  1. Fresh Gap-Up (Rule 1: Open >= +5% & Close >= +5% vs Prev Close)
-  2. Tracked Gap-Up EMA Pullback / Touch / Cross-UP (Rules 2 & 3: 9/15 EMA + Green Bounce)
-  3. Tracked Gap-Up 9 EMA Cross BELOW (Rule 4: Daily Close < 9 EMA -> Trail SL to Candle Low) + Gap-Low Broken
-  4. Optional Nifty 500 Fresh 9/15 EMA Cross (toggle via ENABLE_N500_EMA_CROSS)
-- News: Google News RSS (last 7 days, no API key) for alerted stocks + risk/catalyst tagging.
-- Delivery: Telegram Bot (optional) + REPORT.md + GitHub Step Summary / Issue workflow.
+All v2 features preserved:
+  - Strict today-only candle check, ₹20 / ₹50L liquidity filter, 3-pass retry + failed_symbols.csv,
+    Google News RSS with RISK vs CATALYST tags + BSE/SEO noise cleanup, Telegram optional + REPORT.md.
 """
 
 from __future__ import annotations
@@ -47,6 +46,15 @@ MAX_TRACK_DAYS = int(os.getenv("MAX_TRACK_DAYS", "25"))                    # Tra
 ENABLE_N500_EMA_CROSS = os.getenv("ENABLE_N500_EMA_CROSS", "true").strip().lower() == "true"
 MIN_PRICE = float(os.getenv("MIN_PRICE", "20.0"))                          # ₹ min close for new signals (0 = off)
 MIN_AVG_TURNOVER_LAKHS = float(os.getenv("MIN_AVG_TURNOVER_LAKHS", "50.0")) # ₹ Lakhs 20d avg traded value (0 = off)
+
+# v3 risk & climax guards (from 2026 backtest)
+MAX_INIT_RISK_PCT = float(os.getenv("MAX_INIT_RISK_PCT", "8.0"))           # % max SL distance for Grade A
+CLIMAX_VOL_RATIO = float(os.getenv("CLIMAX_VOL_RATIO", "7.0"))             # Gap-day VolX warning threshold
+STRICT_SKIP_HIGH_RISK = os.getenv("STRICT_SKIP_HIGH_RISK", "false").strip().lower() == "true"
+PORTFOLIO_CAPITAL = float(os.getenv("PORTFOLIO_CAPITAL", "100000.0"))      # ₹ sizing reference
+MAX_SLOTS = int(os.getenv("MAX_SLOTS", "10"))                              # max concurrent positions
+RISK_PER_TRADE_PCT = float(os.getenv("RISK_PER_TRADE_PCT", "1.0"))         # % equity max risk per trade
+
 MAX_NEWS_LOOKUPS = int(os.getenv("MAX_NEWS_LOOKUPS", "25"))
 NEWS_DAYS = int(os.getenv("NEWS_DAYS", "7"))
 DRY_RUN = os.getenv("DRY_RUN", "false").strip().lower() == "true"
@@ -74,7 +82,6 @@ NSE_HEADERS = {
     "Referer": "https://www.nseindia.com/",
 }
 
-# Regulatory, earnings, corporate-action, or adverse risk keywords (avoids bare "order")
 RISK_KEYWORDS = re.compile(
     r"\b(?:"
     r"results?|earnings|q[1-4]|h[12]|fy\d{2}|board\s+meeting|trading\s+window|"
@@ -88,7 +95,6 @@ RISK_KEYWORDS = re.compile(
     re.IGNORECASE,
 )
 
-# Positive business catalysts (checked only when not already flagged as RISK)
 CATALYST_KEYWORDS = re.compile(
     r"\b(?:"
     r"(?:wins?|won|bags?|bagged|secures?|secured|receives?|received|lands?)\b.{0,45}\b(?:order|orders|contract|contracts|project|projects|deal|mandate|loa|loi)|"
@@ -98,7 +104,6 @@ CATALYST_KEYWORDS = re.compile(
     re.IGNORECASE,
 )
 
-# Generic quote / SEO spam headlines to discard
 NOISE_TITLE_RE = re.compile(
     r"\bmarket\s+cap\s*[–—-]\s*(?:nse|bse):|"
     r"share\s+price\s+today,\s*live\s+chart\s+and\s+news|"
@@ -107,7 +112,6 @@ NOISE_TITLE_RE = re.compile(
     re.IGNORECASE,
 )
 
-# Common corporate prefixes that can collide with unrelated sister/group firms on 1-word match
 GENERIC_PREFIXES = {
     "tata", "bajaj", "adani", "birla", "jubilant", "hdfc", "icici", "kotak",
     "sbi", "axis", "mahindra", "hind", "hindustan", "indian", "india", "bharat",
@@ -126,11 +130,44 @@ LEGAL_SUFFIX_RE = re.compile(
     re.IGNORECASE,
 )
 
-# Built-in emergency fallback (never silently scans 0 stocks if everything fails)
 EMERGENCY_FALLBACK = [
     "RELIANCE", "TCS", "HDFCBANK", "ICICIBANK", "INFY", "ITC", "SBIN",
     "LT", "HAL", "EICHERMOT", "POLYCAB", "DIVISLAB", "JUBLINGREA", "BELRISE",
 ]
+
+
+# ------------------------- HELPERS -------------------------
+def _calc_sizing(cmp: float, sl: float) -> tuple[float, int]:
+    """
+    Returns (init_risk_pct, est_qty) using PORTFOLIO_CAPITAL / MAX_SLOTS and RISK_PER_TRADE_PCT cap.
+    """
+    if cmp <= 0:
+        return 0.0, 0
+    risk_per_share = max(cmp - sl, 0.0)
+    init_risk_pct = round((risk_per_share / cmp) * 100.0, 2)
+    slot_inr = PORTFOLIO_CAPITAL / max(MAX_SLOTS, 1)
+    risk_inr = PORTFOLIO_CAPITAL * (RISK_PER_TRADE_PCT / 100.0)
+    if risk_per_share > 0:
+        alloc_inr = min(slot_inr, (risk_inr / risk_per_share) * cmp)
+    else:
+        alloc_inr = slot_inr
+    est_qty = int(alloc_inr // cmp)
+    return init_risk_pct, est_qty
+
+
+def _grade_setup(init_risk_pct: float, gap_vol_ratio: float | None) -> tuple[str, str]:
+    high_risk = init_risk_pct > MAX_INIT_RISK_PCT
+    is_climax = (gap_vol_ratio is not None) and (gap_vol_ratio >= CLIMAX_VOL_RATIO)
+    flags: list[str] = []
+    if high_risk:
+        flags.append(f"WIDE_SL>{MAX_INIT_RISK_PCT:.0f}%")
+    if is_climax:
+        flags.append(f"CLIMAX≥{CLIMAX_VOL_RATIO:.0f}x")
+    if not flags:
+        return "A", "CLEAN"
+    if len(flags) == 1:
+        return "B", flags[0]
+    return "C", "+".join(flags)
 
 
 # ------------------------- UNIVERSE FETCHING -------------------------
@@ -174,20 +211,15 @@ def _parse_symbol_csv(raw_bytes: bytes, eq_only: bool = False) -> tuple[list[str
 
 
 def load_universe(watchlist: dict[str, Any]) -> tuple[list[str], set[str], dict[str, str], str, list[str]]:
-    """
-    Returns: (symbols, nifty500_set, company_names, source_label, warnings)
-    """
     warnings: list[str] = []
     names: dict[str, str] = {}
     session = _nse_session()
 
-    # 1. Always try to load Nifty 500 for [N500] badges + fallback
     n500_syms: list[str] = []
-    n500_urls = [
+    for url in (
         "https://nsearchives.nseindia.com/content/indices/ind_nifty500list.csv",
         "https://www.niftyindices.com/IndexConstituent/ind_nifty500list.csv",
-    ]
-    for url in n500_urls:
+    ):
         try:
             r = session.get(url, timeout=15)
             if r.status_code == 200 and "Symbol" in r.text[:300]:
@@ -207,17 +239,14 @@ def load_universe(watchlist: dict[str, Any]) -> tuple[list[str], set[str], dict[
             warnings.append("Live Nifty 500 CSV download failed; used local ind_nifty500list.csv.")
 
     n500_set = set(n500_syms)
-
-    # 2. Load primary scan universe
     universe_syms: list[str] = []
     source_label = ""
 
     if SCAN_MODE == "ALL_NSE":
-        eq_urls = [
+        for url in (
             "https://nsearchives.nseindia.com/content/equities/EQUITY_L.csv",
             "https://archives.nseindia.com/content/equities/EQUITY_L.csv",
-        ]
-        for url in eq_urls:
+        ):
             try:
                 r = session.get(url, timeout=20)
                 if r.status_code == 200 and "SYMBOL" in r.text[:300].upper():
@@ -242,8 +271,8 @@ def load_universe(watchlist: dict[str, Any]) -> tuple[list[str], set[str], dict[
             universe_syms = n500_syms
             source_label = f"NIFTY500_FALLBACK ({len(n500_syms)})"
             warnings.append(
-                "⚠️ Live ALL_NSE EQUITY_L.csv fetch failed (common on cloud IPs). "
-                "Fell back to Nifty 500! Upload EQUITY_L.csv to repo for full 2000+ scan."
+                "⚠️ Live ALL_NSE EQUITY_L.csv fetch failed. Fell back to Nifty 500! "
+                "Keep EQUITY_L.csv in repo for full 2,400+ scan."
             )
     else:
         if n500_syms:
@@ -255,7 +284,6 @@ def load_universe(watchlist: dict[str, Any]) -> tuple[list[str], set[str], dict[
         source_label = f"EMERGENCY_FALLBACK ({len(universe_syms)})"
         warnings.append("🚨 Both EQUITY_L.csv and Nifty 500 failed! Used minimal fallback list.")
 
-    # 3. Guarantee every currently tracked watchlist symbol is ALWAYS scanned
     tracked = set(watchlist.get("stocks", {}).keys())
     missing_from_univ = tracked - set(universe_syms)
     if missing_from_univ:
@@ -292,8 +320,7 @@ def normalize_ohlcv(df: pd.DataFrame | None) -> pd.DataFrame:
     needed = ["Open", "High", "Low", "Close", "Volume"]
     if not all(c in out.columns for c in needed):
         return pd.DataFrame()
-    out = out[needed].copy()
-    out = out.dropna(subset=["Open", "High", "Low", "Close"])
+    out = out[needed].dropna(subset=["Open", "High", "Low", "Close"]).copy()
     if out.empty:
         return pd.DataFrame()
     idx = pd.to_datetime(out.index)
@@ -359,10 +386,6 @@ def _download_chunks(symbols: list[str], chunk_size: int, sleep_sec: float) -> t
 
 
 def download_all_with_retries(symbols: list[str]) -> tuple[dict[str, pd.DataFrame], dict[str, str]]:
-    """
-    3-pass download so transient Yahoo timeouts never silently drop a stock.
-    Pass 1: chunk 50 | Pass 2: chunk 10 | Pass 3: individual Ticker.history()
-    """
     all_data: dict[str, pd.DataFrame] = {}
 
     ok1, fail1 = _download_chunks(symbols, chunk_size=50, sleep_sec=0.8)
@@ -378,9 +401,8 @@ def download_all_with_retries(symbols: list[str]) -> tuple[dict[str, pd.DataFram
 
     final_failed: dict[str, str] = {}
     for sym in remaining:
-        tkr = f"{sym}.NS"
         try:
-            hist = yf.Ticker(tkr).history(period="1y", interval="1d", auto_adjust=True, timeout=15)
+            hist = yf.Ticker(f"{sym}.NS").history(period="1y", interval="1d", auto_adjust=True, timeout=15)
             df = normalize_ohlcv(hist)
             if df.empty or len(df) < 2:
                 final_failed[sym] = fail2.get(sym, "empty_after_retry")
@@ -429,10 +451,9 @@ def analyze_universe(
     company_names: dict[str, str],
     watchlist: dict[str, Any],
     latest_market_date: pd.Timestamp,
-) -> tuple[dict[str, list[dict[str, Any]]], list[str], int]:
+) -> tuple[dict[str, list[dict[str, Any]]], list[str], int, int]:
     """
-    Scans every downloaded DataFrame, updates watchlist state in place,
-    returns (alerts, stale_symbols, filtered_illiquid_count).
+    Returns (alerts, stale_symbols, filtered_illiquid_count, skipped_high_risk_count).
     """
     alerts: dict[str, list[dict[str, Any]]] = {
         "fresh_gap_up": [],
@@ -445,17 +466,15 @@ def analyze_universe(
     }
     stale_symbols: list[str] = []
     filtered_illiquid = 0
+    skipped_high_risk = 0
     stocks_state: dict[str, Any] = watchlist.setdefault("stocks", {})
     min_turnover_inr = MIN_AVG_TURNOVER_LAKHS * 100_000.0
-
-    # Backfill / seed recent gap-ups ONLY on first run when watchlist is empty
     is_initial_seed = len(stocks_state) == 0
 
     for sym, raw_df in sorted(data_map.items()):
         df = compute_indicators(raw_df)
         last_dt = df.index[-1]
 
-        # FIX 1: Strict today-only candle check (no 1-day stale bars sneaking into fresh alerts)
         if last_dt < latest_market_date:
             stale_symbols.append(f"{sym} ({last_dt.strftime('%Y-%m-%d')})")
             continue
@@ -475,8 +494,6 @@ def analyze_universe(
 
         if not passes_liquidity:
             filtered_illiquid += 1
-            # Do not generate new buy/gap signals for penny/illiquid stocks;
-            # if already tracked in watchlist from an earlier run, still allow exit/broken/expiry cleanup.
             if sym not in stocks_state:
                 continue
 
@@ -492,7 +509,7 @@ def analyze_universe(
         day_gain_pct = float(curr["Day_Gain_Pct"])
         close_pos = _candle_close_pos(curr)
 
-        # ---- Seed watchlist on very first run with last 10 trading days' liquid gap-ups ----
+        # ---- Seed watchlist on very first run ----
         if is_initial_seed and passes_liquidity and len(df) >= 3:
             lookback = df.iloc[-min(11, len(df)) : -1]
             gdays = lookback[(lookback["Open_Gap_Pct"] >= GAP_PCT) & (lookback["Day_Gain_Pct"] >= GAP_PCT)]
@@ -507,6 +524,7 @@ def analyze_universe(
                         "gap_close_pct": round(float(g["Day_Gain_Pct"]), 2),
                         "gap_low": round(float(g["Low"]), 2),
                         "gap_high": round(float(g["High"]), 2),
+                        "gap_vol_ratio": _safe_round(g["Vol_Ratio"], 2),
                         "swing_low": round(float(post_g["Low"].min()), 2),
                         "status": "WATCH_PULLBACK",
                         "days_tracked": int(len(post_g) - 1),
@@ -525,12 +543,20 @@ def analyze_universe(
                 "gap_close_pct": round(day_gain_pct, 2),
                 "gap_low": round(low_p, 2),
                 "gap_high": round(high_p, 2),
+                "gap_vol_ratio": vol_ratio,
                 "swing_low": round(low_p, 2),
                 "status": "WATCH_PULLBACK",
                 "days_tracked": 0,
                 "last_alert": {**last_alert, "fresh_gap_up": dt_str},
             }
             if not already_alerted:
+                gap_risk_pct = round(((cmp - low_p) / cmp) * 100.0, 2)
+                is_climax = (vol_ratio is not None) and (vol_ratio >= CLIMAX_VOL_RATIO)
+                flag_parts = []
+                if is_climax:
+                    flag_parts.append(f"CLIMAX≥{CLIMAX_VOL_RATIO:.0f}x")
+                if gap_risk_pct > MAX_INIT_RISK_PCT:
+                    flag_parts.append(f"WIDE_BAR>{MAX_INIT_RISK_PCT:.0f}%")
                 alerts["fresh_gap_up"].append({
                     "symbol": sym,
                     "company": cname,
@@ -540,7 +566,10 @@ def analyze_universe(
                     "open_gap_pct": round(open_gap_pct, 2),
                     "day_gain_pct": round(day_gain_pct, 2),
                     "gap_low": round(low_p, 2),
+                    "gap_risk_pct": gap_risk_pct,
                     "vol_ratio": vol_ratio,
+                    "is_climax": is_climax,
+                    "flag": "+".join(flag_parts) if flag_parts else "CLEAN",
                     "turnover_cr": round(avg_turnover / 1e7, 2),
                     "ema9": _safe_round(ema9),
                     "ema15": _safe_round(ema15),
@@ -548,9 +577,9 @@ def analyze_universe(
                     "ema50": _safe_round(ema50),
                     "ema200": _safe_round(ema200),
                 })
-            continue  # Day 1 is watch-only per Rule 2
+            continue
 
-        # ---- 2 & 3. TRACKED GAP-UP STOCKS (EMA Pullback/Cross-UP & Rule 4 Exit) ----
+        # ---- 2 & 3. TRACKED GAP-UP STOCKS ----
         if sym in stocks_state:
             st = stocks_state[sym]
             g_date = pd.Timestamp(st["gap_date"])
@@ -558,16 +587,19 @@ def analyze_universe(
                 post = df.loc[g_date:]
                 days_tracked = int(len(post) - 1)
                 swing_low = float(post["Low"].min())
+                # Auto-backfill gap_vol_ratio for older v1/v2 watchlist entries
+                if st.get("gap_vol_ratio") is None:
+                    st["gap_vol_ratio"] = _safe_round(df.loc[g_date, "Vol_Ratio"], 2)
             else:
                 days_tracked = int(st.get("days_tracked", 0)) + 1
                 swing_low = min(float(st.get("swing_low", low_p)), low_p)
 
+            gap_vol_ratio = st.get("gap_vol_ratio")
             st["days_tracked"] = days_tracked
             st["swing_low"] = round(swing_low, 2)
             gap_low = float(st["gap_low"])
             last_alert = st.setdefault("last_alert", {})
 
-            # Expire old setups
             if days_tracked > MAX_TRACK_DAYS:
                 alerts["expired"].append({
                     "symbol": sym,
@@ -579,7 +611,6 @@ def analyze_universe(
                 del stocks_state[sym]
                 continue
 
-            # Gap-low broken check (invalidation)
             if cmp < gap_low * 0.98:
                 alerts["gap_broken"].append({
                     "symbol": sym,
@@ -594,7 +625,7 @@ def analyze_universe(
                 del stocks_state[sym]
                 continue
 
-            # Rule 4: Daily Close crosses BELOW 9 EMA -> Exit / Trail SL to today's Low
+            # Rule 4: Daily Close crosses BELOW 9 EMA -> Exit / Trail SL
             crossed_below_9 = False
             if ema9 is not None and prev_ema9 is not None:
                 crossed_below_9 = (float(prev["Close"]) >= prev_ema9) and (cmp < ema9)
@@ -613,7 +644,7 @@ def analyze_universe(
                         "day_gain_pct": round(day_gain_pct, 2),
                     })
 
-            # Rules 2 & 3: Pullback touch OR Cross-UP above 9/15 EMA (liquid only & skip if Rule 4 exit fired today)
+            # Rules 2 & 3: Pullback touch OR Cross-UP
             if passes_liquidity and (not crossed_below_9) and ema9 is not None and ema15 is not None and days_tracked >= 1:
                 tol = EMA_TOLERANCE_PCT / 100.0
                 touch_9 = (low_p <= ema9 * (1 + tol)) and (cmp >= ema9 * (1 - tol))
@@ -623,6 +654,12 @@ def analyze_universe(
 
                 is_green_bounce = (cmp > open_p) and (close_pos >= 0.65) and (cmp >= ema9 or cross_up_15)
                 if (cross_up_9 or cross_up_15 or touch_9 or touch_15) and cmp >= ema15 * (1 - tol):
+                    init_risk_pct, est_qty = _calc_sizing(cmp, swing_low)
+                    grade, flag = _grade_setup(init_risk_pct, gap_vol_ratio)
+                    if STRICT_SKIP_HIGH_RISK and init_risk_pct > MAX_INIT_RISK_PCT:
+                        skipped_high_risk += 1
+                        continue
+
                     zone_tags = []
                     if cross_up_9:
                         zone_tags.append("CROSS↑9EMA")
@@ -640,10 +677,13 @@ def analyze_universe(
                         "symbol": sym,
                         "company": cname,
                         "n500": is_n500,
+                        "grade": grade,
+                        "flag": flag,
                         "date": dt_str,
                         "gap_date": st["gap_date"],
                         "gap_open_pct": st["gap_open_pct"],
                         "gap_close_pct": st["gap_close_pct"],
+                        "gap_vol_ratio": gap_vol_ratio,
                         "days_tracked": days_tracked,
                         "cmp": round(cmp, 2),
                         "ema9": round(ema9, 2),
@@ -654,6 +694,9 @@ def analyze_universe(
                         "dist9_pct": round(dist9, 2),
                         "dist15_pct": round(dist15, 2),
                         "sl_swing_low": round(swing_low, 2),
+                        "init_risk_pct": init_risk_pct,
+                        "est_qty": est_qty,
+                        "tp15": round(cmp * 1.15, 2),
                         "vol_ratio": vol_ratio,
                         "day_gain_pct": round(day_gain_pct, 2),
                         "tags": "+".join(zone_tags),
@@ -669,7 +712,7 @@ def analyze_universe(
                             last_alert["ema_touch"] = dt_str
                             alerts["ema_touch"].append(payload)
 
-        # ---- 4. OPTIONAL GENERAL NIFTY 500 9/15 EMA GOLDEN CROSS ----
+        # ---- 4. OPTIONAL NIFTY 500 9/15 EMA GOLDEN CROSS ----
         if ENABLE_N500_EMA_CROSS and passes_liquidity and is_n500 and ema9 is not None and ema15 is not None:
             if prev_ema9 is not None and prev_ema15 is not None:
                 golden_9_15 = (prev_ema9 <= prev_ema15) and (ema9 > ema15)
@@ -689,18 +732,18 @@ def analyze_universe(
                         "vol_ratio": vol_ratio,
                     })
 
-    # Sort highest-signal first
-    alerts["fresh_gap_up"].sort(key=lambda x: (not x["n500"], -x["day_gain_pct"]))
-    alerts["ema_bounce"].sort(key=lambda x: (not x["n500"], -(x["vol_ratio"] or 0)))
-    alerts["ema_touch"].sort(key=lambda x: (not x["n500"], abs(x["dist9_pct"])))
+    # Sort: Grade A first, then [N500], then tightest risk / cleanest volume
+    alerts["fresh_gap_up"].sort(key=lambda x: (x["is_climax"], not x["n500"], -x["day_gain_pct"]))
+    alerts["ema_bounce"].sort(key=lambda x: (x["grade"], not x["n500"], x["init_risk_pct"]))
+    alerts["ema_touch"].sort(key=lambda x: (x["grade"], not x["n500"], x["init_risk_pct"]))
     alerts["ema_exit"].sort(key=lambda x: (not x["n500"], x["day_gain_pct"]))
     alerts["n500_ema_cross"].sort(key=lambda x: -(x["vol_ratio"] or 0))
 
     watchlist["last_scan_date"] = latest_market_date.strftime("%Y-%m-%d")
-    return alerts, stale_symbols, filtered_illiquid
+    return alerts, stale_symbols, filtered_illiquid, skipped_high_risk
 
 
-# ------------------------- GOOGLE NEWS RSS (CLEANED & FILTERED) -------------------------
+# ------------------------- GOOGLE NEWS RSS -------------------------
 def _clean_company_name(company: str) -> str:
     cleaned = LEGAL_SUFFIX_RE.sub("", company or "")
     cleaned = re.sub(r"[&]", " ", cleaned)
@@ -714,29 +757,24 @@ def _title_matches_company(title: str, symbol: str, company: str) -> bool:
         return False
 
     sym_u = symbol.upper()
-    # Special guard: "BSE" collides with the stock exchange name in unrelated IPO/listing headlines
     if sym_u == "BSE":
         if re.search(r"\b(?:bse,\s*nse|nse,\s*bse|nse\s+and\s+bse|bse\s+and\s+nse|listing\s+nod|gets\s+bse)\b", t, re.I):
             return False
         return bool(re.search(r"\b(?:bse\s+(?:ltd|limited|india|share|stock|options|exchange)|bse['’]s)\b", t, re.I))
 
-    # Exact ticker match for 4+ char symbols (e.g., JUBLINGREA, AVROIND, BELRISE)
     if len(sym_u) >= 4 and re.search(rf"\b{re.escape(sym_u)}\b", t, re.I):
         return True
 
-    # Build flexible company-name patterns
     clean_name = _clean_company_name(company)
     tokens = [tok for tok in re.findall(r"[A-Za-z0-9]+", clean_name) if tok]
     if not tokens:
         return False
 
-    # 1. Full cleaned name (spaces optional/flexible)
     if len(tokens) >= 2:
         full_pat = r"\b" + r"[\s.&'-]*".join(re.escape(tok) for tok in tokens) + r"\b"
         if re.search(full_pat, t, re.I):
             return True
 
-    # 2. First 2 tokens (or 3 if leading tokens are initials like "N K Industries" / "W H Brady")
     prefix_tokens = tokens[:2]
     if len(tokens) >= 3 and len(tokens[0]) <= 2 and len(tokens[1]) <= 2:
         prefix_tokens = tokens[:3]
@@ -745,7 +783,6 @@ def _title_matches_company(title: str, symbol: str, company: str) -> bool:
         if re.search(p_pat, t, re.I):
             return True
 
-    # 3. Single distinctive first word (skip generic prefixes like Tata/Jubilant/India/Advanced)
     first = tokens[0].lower()
     if len(first) >= 5 and first not in GENERIC_PREFIXES:
         if re.search(rf"\b{re.escape(first)}\b", t, re.I):
@@ -786,12 +823,8 @@ def parse_rss_headlines(
         source = (item.findtext("source") or "").strip()
         if not title:
             continue
-
-        # Strip trailing " - Publisher" if redundant
         if source and title.endswith(f" - {source}"):
             title = title[: -(len(source) + 3)].strip()
-
-        # Filter out SEO noise & unrelated roundup headlines
         if NOISE_TITLE_RE.search(title):
             continue
         if symbol and not _title_matches_company(title, symbol, company):
@@ -851,7 +884,7 @@ def attach_news(alerts: dict[str, list[dict[str, Any]]]) -> None:
         return
     lookups = 0
     seen: dict[str, list[dict[str, Any]]] = {}
-    for bucket in ("fresh_gap_up", "ema_bounce", "ema_touch", "ema_exit"):
+    for bucket in ("ema_bounce", "ema_touch", "fresh_gap_up", "ema_exit"):
         for row in alerts[bucket]:
             sym = row["symbol"]
             if sym in seen:
@@ -875,8 +908,13 @@ def _badge(is_n500: bool) -> str:
 def _fmt_vol(v: float | None) -> str:
     if v is None:
         return "Vol: N/A"
-    tag = " ⚠️Low" if v < 1.0 else (" 🔥" if v >= 2.0 else "")
-    return f"Vol: {v:.2f}x{tag}"
+    if v >= CLIMAX_VOL_RATIO:
+        return f"Vol: {v:.2f}x 🔥CLIMAX"
+    if v >= 2.0:
+        return f"Vol: {v:.2f}x"
+    if v < 1.0:
+        return f"Vol: {v:.2f}x ⚠️Low"
+    return f"Vol: {v:.2f}x"
 
 
 def _fmt_news_html(news: list[dict[str, Any]]) -> str:
@@ -884,12 +922,7 @@ def _fmt_news_html(news: list[dict[str, Any]]) -> str:
         return ""
     lines = []
     for n in news:
-        if n["risk"]:
-            prefix = "⚠️ "
-        elif n.get("catalyst"):
-            prefix = "✅ "
-        else:
-            prefix = "📰 "
+        prefix = "⚠️ " if n["risk"] else ("✅ " if n.get("catalyst") else "📰 ")
         src = f" ({html.escape(n['source'])}, {n['age']})" if n["source"] else f" ({n['age']})"
         lines.append(f"  {prefix}{html.escape(n['title'])}{src}")
     return "\n" + "\n".join(lines)
@@ -900,12 +933,7 @@ def _fmt_news_md(news: list[dict[str, Any]]) -> str:
         return "-"
     parts = []
     for n in news:
-        if n["risk"]:
-            prefix = "RISK: "
-        elif n.get("catalyst"):
-            prefix = "CATALYST: "
-        else:
-            prefix = ""
+        prefix = "RISK: " if n["risk"] else ("CATALYST: " if n.get("catalyst") else "")
         parts.append(f"{prefix}{n['title']} ({n['age']})")
     return " ; ".join(parts).replace("|", "/")
 
@@ -917,13 +945,17 @@ def build_telegram_text(
     active_watchlist_count: int,
 ) -> str:
     lines: list[str] = []
-    lines.append("<b>📊 NSE Gap-Up &amp; 9/15 EMA Report</b>")
+    lines.append("<b>📊 NSE Gap-Up &amp; 9/15 EMA Report (v3)</b>")
     lines.append(f"🗓 Candle: <b>{html.escape(audit['candle_date'])}</b> | Run: {html.escape(audit['run_ist'])}")
     lines.append(
         f"🔍 Source: {html.escape(audit['source'])}\n"
         f"✅ OK: <b>{audit['ok']}</b> | 🚫 Filtered: <b>{audit['filtered']}</b> | "
         f"❌ Failed: <b>{audit['failed']}</b> | ⏳ Stale: <b>{audit['stale']}</b> | "
         f"👀 Tracking: <b>{active_watchlist_count}</b>"
+    )
+    lines.append(
+        f"<i>Guards: Grade A = Risk ≤{MAX_INIT_RISK_PCT:.0f}% &amp; GapVolX &lt;{CLIMAX_VOL_RATIO:.0f}x | "
+        f"Size: ₹{PORTFOLIO_CAPITAL:,.0f} / {MAX_SLOTS} slots ({RISK_PER_TRADE_PCT:.1f}% risk cap)</i>"
     )
     for w in warnings:
         lines.append(f"<i>{html.escape(w)}</i>")
@@ -932,10 +964,11 @@ def build_telegram_text(
     lines.append(f"\n<b>🚀 1. FRESH GAP-UP (+{GAP_PCT:.1f}% Open &amp; Close): {len(fg)}</b>")
     if fg:
         for r in fg:
+            flag_txt = f" [{html.escape(r['flag'])}]" if r["flag"] != "CLEAN" else ""
             lines.append(
-                f"• <b>{html.escape(r['symbol'])}</b>{_badge(r['n500'])} — ₹{r['cmp']} "
+                f"• <b>{html.escape(r['symbol'])}</b>{_badge(r['n500'])}{flag_txt} — ₹{r['cmp']} "
                 f"(Open +{r['open_gap_pct']}%, Close +{r['day_gain_pct']}%) | {_fmt_vol(r['vol_ratio'])}\n"
-                f"  GapLow: ₹{r['gap_low']} | EMA9: {r['ema9']} | EMA15: {r['ema15']} | Wait pullback!"
+                f"  GapLow: ₹{r['gap_low']} (BarRisk {r['gap_risk_pct']}%) | EMA9: {r['ema9']} | EMA15: {r['ema15']}"
                 f"{_fmt_news_html(r.get('news', []))}"
             )
     else:
@@ -945,11 +978,12 @@ def build_telegram_text(
     lines.append(f"\n<b>🟢 2. EMA BOUNCE / CROSS↑ (BUY ZONE): {len(eb)}</b>")
     if eb:
         for r in eb:
+            gv = f"{r['gap_vol_ratio']}x" if r.get("gap_vol_ratio") is not None else "N/A"
             lines.append(
-                f"• <b>{html.escape(r['symbol'])}</b>{_badge(r['n500'])} [{html.escape(r['tags'])}] — ₹{r['cmp']} "
-                f"({r['day_gain_pct']:+.2f}%) | {_fmt_vol(r['vol_ratio'])}\n"
-                f"  Gap: {r['gap_date']} (D+{r['days_tracked']}) | EMA9: {r['ema9']} ({r['dist9_pct']:+.1f}%) | "
-                f"EMA15: {r['ema15']} ({r['dist15_pct']:+.1f}%) | SL Low: ₹{r['sl_swing_low']}"
+                f"• <b>[{r['grade']}] {html.escape(r['symbol'])}</b>{_badge(r['n500'])} "
+                f"[{html.escape(r['tags'])}] — ₹{r['cmp']} ({r['day_gain_pct']:+.2f}%)\n"
+                f"  SL: ₹{r['sl_swing_low']} (<b>Risk {r['init_risk_pct']}%</b>) | GapVol: {gv} | "
+                f"Qty: {r['est_qty']} | TP15%: ₹{r['tp15']} | {html.escape(r['flag'])}"
                 f"{_fmt_news_html(r.get('news', []))}"
             )
     else:
@@ -959,9 +993,11 @@ def build_telegram_text(
     lines.append(f"\n<b>🟡 3. AT 9/15 EMA ZONE (WATCH CANDLE): {len(et)}</b>")
     if et:
         for r in et:
+            gv = f"{r['gap_vol_ratio']}x" if r.get("gap_vol_ratio") is not None else "N/A"
             lines.append(
-                f"• <b>{html.escape(r['symbol'])}</b>{_badge(r['n500'])} [{html.escape(r['tags'])}] — ₹{r['cmp']} "
-                f"| EMA9: {r['ema9']} | EMA15: {r['ema15']} | SL: ₹{r['sl_swing_low']}"
+                f"• <b>[{r['grade']}] {html.escape(r['symbol'])}</b>{_badge(r['n500'])} "
+                f"[{html.escape(r['tags'])}] — ₹{r['cmp']} | SL: ₹{r['sl_swing_low']} "
+                f"(Risk {r['init_risk_pct']}%) | GapVol: {gv} | {html.escape(r['flag'])}"
                 f"{_fmt_news_html(r.get('news', []))}"
             )
     else:
@@ -1081,6 +1117,11 @@ def write_markdown_report(
         f"**Failed:** {audit['failed']} | **Stale:** {audit['stale']} | "
         f"**Active Watchlist:** {len(watchlist.get('stocks', {}))}"
     )
+    md.append(
+        f"**v3 Risk Guards:** Grade `A` = `InitRisk ≤ {MAX_INIT_RISK_PCT:.0f}%` & `GapVolX < {CLIMAX_VOL_RATIO:.0f}x` | "
+        f"**Sizing Ref:** `₹{PORTFOLIO_CAPITAL:,.0f}` / `{MAX_SLOTS}` slots (`₹{PORTFOLIO_CAPITAL/max(MAX_SLOTS,1):,.0f}` slot, `{RISK_PER_TRADE_PCT:.1f}%` risk cap) | "
+        f"**High-Risk Hidden:** `{audit['skipped_high_risk']}` (`STRICT_SKIP_HIGH_RISK={STRICT_SKIP_HIGH_RISK}`)"
+    )
     if warnings:
         md.append("\n> " + "  \n> ".join(warnings))
 
@@ -1099,25 +1140,31 @@ def write_markdown_report(
                     v = "N500" if v else "Other"
                 elif k == "news":
                     v = _fmt_news_md(r.get("news") or [])
+                elif k in ("gap_vol_ratio", "vol_ratio"):
+                    v = f"{v}x" if v is not None else "-"
+                elif k in ("init_risk_pct", "gap_risk_pct"):
+                    v = f"{v}%" if v is not None else "-"
                 vals.append(str(v) if v is not None else "-")
             md.append("| " + " | ".join(vals) + " |")
 
     _tbl("1. Fresh Gap-Up (Rule 1)", alerts["fresh_gap_up"], [
-        ("Symbol", "symbol"), ("List", "n500"), ("CMP", "cmp"),
+        ("Symbol", "symbol"), ("List", "n500"), ("Flag", "flag"), ("CMP", "cmp"),
         ("OpenGap%", "open_gap_pct"), ("Close%", "day_gain_pct"), ("GapLow", "gap_low"),
-        ("VolX", "vol_ratio"), ("EMA9", "ema9"), ("EMA15", "ema15"),
+        ("BarRisk", "gap_risk_pct"), ("VolX", "vol_ratio"), ("EMA9", "ema9"), ("EMA15", "ema15"),
         ("EMA50", "ema50"), ("EMA200", "ema200"), ("News (7d)", "news"),
     ])
     _tbl("2. EMA Bounce / Cross-UP (Buy Zone)", alerts["ema_bounce"], [
-        ("Symbol", "symbol"), ("List", "n500"), ("Signal", "tags"), ("CMP", "cmp"),
-        ("GapDate", "gap_date"), ("EMA9", "ema9"), ("EMA15", "ema15"),
-        ("EMA20", "ema20"), ("EMA50", "ema50"), ("EMA200", "ema200"),
-        ("SL Low", "sl_swing_low"), ("VolX", "vol_ratio"), ("News (7d)", "news"),
+        ("Grd", "grade"), ("Symbol", "symbol"), ("List", "n500"), ("Signal", "tags"),
+        ("CMP", "cmp"), ("SL Low", "sl_swing_low"), ("Risk%", "init_risk_pct"),
+        ("GapVol", "gap_vol_ratio"), ("Qty(₹1L)", "est_qty"), ("TP+15%", "tp15"),
+        ("Flag", "flag"), ("GapDate", "gap_date"), ("EMA9", "ema9"), ("EMA15", "ema15"),
+        ("News (7d)", "news"),
     ])
     _tbl("3. At 9/15 EMA Zone (Watch)", alerts["ema_touch"], [
-        ("Symbol", "symbol"), ("List", "n500"), ("Signal", "tags"), ("CMP", "cmp"),
-        ("GapDate", "gap_date"), ("EMA9", "ema9"), ("EMA15", "ema15"),
-        ("SL Low", "sl_swing_low"), ("VolX", "vol_ratio"), ("News (7d)", "news"),
+        ("Grd", "grade"), ("Symbol", "symbol"), ("List", "n500"), ("Signal", "tags"),
+        ("CMP", "cmp"), ("SL Low", "sl_swing_low"), ("Risk%", "init_risk_pct"),
+        ("GapVol", "gap_vol_ratio"), ("Flag", "flag"), ("GapDate", "gap_date"),
+        ("EMA9", "ema9"), ("EMA15", "ema15"), ("News (7d)", "news"),
     ])
     _tbl("4. 9 EMA Cross Below (Exit / Trail SL)", alerts["ema_exit"], [
         ("Symbol", "symbol"), ("List", "n500"), ("CMP", "cmp"), ("EMA9", "ema9"),
@@ -1138,7 +1185,8 @@ def write_markdown_report(
     ]
     _tbl("Active Gap-Up Watchlist", wl_rows, [
         ("Symbol", "symbol"), ("Status", "status"), ("GapDate", "gap_date"),
-        ("Days+", "days_tracked"), ("GapOpen%", "gap_open_pct"), ("GapLow", "gap_low"), ("SwingLow", "swing_low"),
+        ("Days+", "days_tracked"), ("GapOpen%", "gap_open_pct"), ("GapVol", "gap_vol_ratio"),
+        ("GapLow", "gap_low"), ("SwingLow", "swing_low"),
     ])
 
     if failed_map:
@@ -1174,7 +1222,7 @@ def main() -> None:
     last_dates = pd.Series([df.index[-1] for df in data_map.values()])
     latest_market_date = last_dates.mode().iloc[0]
 
-    alerts, stale_list, filtered_illiquid = analyze_universe(
+    alerts, stale_list, filtered_illiquid, skipped_high_risk = analyze_universe(
         data_map, nifty500_set, company_names, watchlist, latest_market_date
     )
     attach_news(alerts)
@@ -1186,6 +1234,7 @@ def main() -> None:
         "total": len(symbols),
         "ok": len(data_map),
         "filtered": filtered_illiquid,
+        "skipped_high_risk": skipped_high_risk,
         "failed": len(failed_map),
         "stale": len(stale_list),
         "failed_sample": sorted(failed_map.keys()),
@@ -1204,7 +1253,7 @@ def main() -> None:
 
     print(
         f"Done! OK={audit['ok']}, Filtered={audit['filtered']}, "
-        f"Failed={audit['failed']}, Stale={audit['stale']}"
+        f"HighRiskSkipped={audit['skipped_high_risk']}, Failed={audit['failed']}, Stale={audit['stale']}"
     )
     print(
         f"Alerts -> GapUp:{len(alerts['fresh_gap_up'])} | "
