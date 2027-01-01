@@ -1,6 +1,13 @@
 #!/usr/bin/env python3
 """
-NSE Positive Gap-Up + 9/15 EMA Cross & Pullback Scanner
+NSE Positive Gap-Up + 9/15 EMA Cross & Pullback Scanner (v2)
+Fixes vs v1 (based on live Run #1 on 2027-01-01):
+  1. Strict today-only candle check (last_dt < latest_market_date) -> eliminates 1-day stale gap-ups.
+  2. Penny/illiquid filter (MIN_PRICE=₹20, MIN_AVG_TURNOVER_LAKHS=₹50L 20d avg) for new signals;
+     existing watchlist entries still get exit / gap-broken cleanup + audit count shown.
+  3. Smarter RISK_KEYWORDS (no false-positive on positive order wins), positive CATALYST_KEYWORDS,
+     cleaner RSS query (handles BSE exchange collision), SEO-noise filter, and title-relevance check.
+
 - Universe: ALL NSE Mainboard (EQ series) via EQUITY_L.csv, with Nifty 500 tagging & fallback.
 - Zero silent drops: 3-pass download retry (chunk 50 -> chunk 10 -> single Ticker) + failed_symbols.csv audit.
 - Alerts:
@@ -8,8 +15,8 @@ NSE Positive Gap-Up + 9/15 EMA Cross & Pullback Scanner
   2. Tracked Gap-Up EMA Pullback / Touch / Cross-UP (Rules 2 & 3: 9/15 EMA + Green Bounce)
   3. Tracked Gap-Up 9 EMA Cross BELOW (Rule 4: Daily Close < 9 EMA -> Trail SL to Candle Low) + Gap-Low Broken
   4. Optional Nifty 500 Fresh 9/15 EMA Cross (toggle via ENABLE_N500_EMA_CROSS)
-- News: Google News RSS (last 7 days, no API key) for alerted stocks + event-risk keyword tag.
-- Delivery: Telegram Bot (HTML escaped, auto-chunked <= 3800 chars, 429 retry) + REPORT.md + GitHub Step Summary.
+- News: Google News RSS (last 7 days, no API key) for alerted stocks + risk/catalyst tagging.
+- Delivery: Telegram Bot (optional) + REPORT.md + GitHub Step Summary / Issue workflow.
 """
 
 from __future__ import annotations
@@ -33,11 +40,13 @@ import requests
 import yfinance as yf
 
 # ------------------------- CONFIG (override via env) -------------------------
-SCAN_MODE = os.getenv("SCAN_MODE", "ALL_NSE").strip().upper()  # ALL_NSE or NIFTY500
-GAP_PCT = float(os.getenv("GAP_PCT", "5.0"))                   # % open & % close threshold
+SCAN_MODE = os.getenv("SCAN_MODE", "ALL_NSE").strip().upper()              # ALL_NSE or NIFTY500
+GAP_PCT = float(os.getenv("GAP_PCT", "5.0"))                               # % open & % close threshold
 EMA_TOLERANCE_PCT = float(os.getenv("EMA_TOLERANCE_PCT", "1.5"))
-MAX_TRACK_DAYS = int(os.getenv("MAX_TRACK_DAYS", "25"))        # Trading days to keep tracking a gap-up
+MAX_TRACK_DAYS = int(os.getenv("MAX_TRACK_DAYS", "25"))                    # Trading days to keep tracking a gap-up
 ENABLE_N500_EMA_CROSS = os.getenv("ENABLE_N500_EMA_CROSS", "true").strip().lower() == "true"
+MIN_PRICE = float(os.getenv("MIN_PRICE", "20.0"))                          # ₹ min close for new signals (0 = off)
+MIN_AVG_TURNOVER_LAKHS = float(os.getenv("MIN_AVG_TURNOVER_LAKHS", "50.0")) # ₹ Lakhs 20d avg traded value (0 = off)
 MAX_NEWS_LOOKUPS = int(os.getenv("MAX_NEWS_LOOKUPS", "25"))
 NEWS_DAYS = int(os.getenv("NEWS_DAYS", "7"))
 DRY_RUN = os.getenv("DRY_RUN", "false").strip().lower() == "true"
@@ -65,10 +74,55 @@ NSE_HEADERS = {
     "Referer": "https://www.nseindia.com/",
 }
 
+# Regulatory, earnings, corporate-action, or adverse risk keywords (avoids bare "order")
 RISK_KEYWORDS = re.compile(
-    r"\b(result|results|earnings|q[1-4]|fy\d{2}|board meeting|trading window|"
-    r"dividend|bonus|split|ofs|qip|rights issue|sebi|penalty|notice|order|"
-    r"fraud|raids?|default|downgrade|loss|promoter|pledge)\b",
+    r"\b(?:"
+    r"results?|earnings|q[1-4]|h[12]|fy\d{2}|board\s+meeting|trading\s+window|"
+    r"dividend|bonus|split|ofs|qip|rights\s+issue|delisting|insolvency|"
+    r"sebi|penalty|penalties|show[- ]?cause|tax\s+demand|demand\s+notice|"
+    r"gst\s+order|sebi\s+order|court\s+order|nclt\s+order|penalty\s+order|"
+    r"demand\s+order|adjudication\s+order|income\s+tax|ed\s+raid|raids?|"
+    r"fraud|default|downgrade[ds]?|pledge|net\s+loss|loss\s+widens|auditor\s+resign\w*|"
+    r"nclt|notice|fine[ds]?"
+    r")\b",
+    re.IGNORECASE,
+)
+
+# Positive business catalysts (checked only when not already flagged as RISK)
+CATALYST_KEYWORDS = re.compile(
+    r"\b(?:"
+    r"(?:wins?|won|bags?|bagged|secures?|secured|receives?|received|lands?)\b.{0,45}\b(?:order|orders|contract|contracts|project|projects|deal|mandate|loa|loi)|"
+    r"order\s+win|order\s+worth|work\s+order|record\s+(?:revenue|profit|turnover|high)|"
+    r"beats?\s+estimates?|upgrade[ds]?|all[- ]?time\s+high"
+    r")\b",
+    re.IGNORECASE,
+)
+
+# Generic quote / SEO spam headlines to discard
+NOISE_TITLE_RE = re.compile(
+    r"\bmarket\s+cap\s*[–—-]\s*(?:nse|bse):|"
+    r"share\s+price\s+today,\s*live\s+chart\s+and\s+news|"
+    r"\)\s*[–—-]\s*stock\s+analysis$|"
+    r"stock\s+price,\s*quote,\s*history\s*&\s*news",
+    re.IGNORECASE,
+)
+
+# Common corporate prefixes that can collide with unrelated sister/group firms on 1-word match
+GENERIC_PREFIXES = {
+    "tata", "bajaj", "adani", "birla", "jubilant", "hdfc", "icici", "kotak",
+    "sbi", "axis", "mahindra", "hind", "hindustan", "indian", "india", "bharat",
+    "national", "gujarat", "maharashtra", "karnataka", "punjab", "canara",
+    "shree", "shri", "jai", "supreme", "advanced", "premier", "global",
+    "century", "orient", "metro", "united", "general", "standard", "sterling",
+    "royal", "golden", "silver", "diamond", "crown", "star", "super", "apex",
+    "sigma", "alpha", "delta", "titan", "max", "sun", "hero", "godrej",
+    "larsen", "tvs", "muthoot", "manappuram", "bank", "new", "first", "prime",
+    "pacific", "atlantic", "universal", "associated", "modern", "dynamic",
+    "eastern", "western", "northern", "southern", "central", "union", "state",
+}
+
+LEGAL_SUFFIX_RE = re.compile(
+    r"\b(limited|ltd\.?|private|pvt\.?|company|co\.?|corporation|corp\.?|\(india\)|india)\b",
     re.IGNORECASE,
 )
 
@@ -234,7 +288,6 @@ def normalize_ohlcv(df: pd.DataFrame | None) -> pd.DataFrame:
         return pd.DataFrame()
     out = df.copy()
     if isinstance(out.columns, pd.MultiIndex):
-        # Collapse if accidentally still MultiIndex
         out.columns = [c[0] if c[0] in ("Open", "High", "Low", "Close", "Volume") else c[-1] for c in out.columns]
     needed = ["Open", "High", "Low", "Close", "Volume"]
     if not all(c in out.columns for c in needed):
@@ -248,7 +301,6 @@ def normalize_ohlcv(df: pd.DataFrame | None) -> pd.DataFrame:
         idx = idx.tz_localize(None)
     out.index = idx.normalize()
     out = out[~out.index.duplicated(keep="last")].sort_index()
-    # Drop invalid zero-price placeholder rows
     out = out[(out["Open"] > 0) & (out["Close"] > 0) & (out["High"] > 0) & (out["Low"] > 0)]
     return out
 
@@ -354,6 +406,7 @@ def compute_indicators(df: pd.DataFrame) -> pd.DataFrame:
     d["EMA_200"] = d["Close"].ewm(span=200, adjust=False).mean()
     d["Vol_Avg20"] = d["Volume"].rolling(20, min_periods=5).mean()
     d["Vol_Ratio"] = d["Volume"] / d["Vol_Avg20"].replace(0, float("nan"))
+    d["Turnover_20d"] = (d["Close"] * d["Volume"]).rolling(20, min_periods=1).mean()
     return d
 
 
@@ -376,9 +429,10 @@ def analyze_universe(
     company_names: dict[str, str],
     watchlist: dict[str, Any],
     latest_market_date: pd.Timestamp,
-) -> tuple[dict[str, list[dict[str, Any]]], list[str]]:
+) -> tuple[dict[str, list[dict[str, Any]]], list[str], int]:
     """
-    Scans every downloaded DataFrame, updates watchlist state in place, returns categorized alerts + stale list.
+    Scans every downloaded DataFrame, updates watchlist state in place,
+    returns (alerts, stale_symbols, filtered_illiquid_count).
     """
     alerts: dict[str, list[dict[str, Any]]] = {
         "fresh_gap_up": [],
@@ -390,7 +444,9 @@ def analyze_universe(
         "n500_ema_cross": [],
     }
     stale_symbols: list[str] = []
+    filtered_illiquid = 0
     stocks_state: dict[str, Any] = watchlist.setdefault("stocks", {})
+    min_turnover_inr = MIN_AVG_TURNOVER_LAKHS * 100_000.0
 
     # Backfill / seed recent gap-ups ONLY on first run when watchlist is empty
     is_initial_seed = len(stocks_state) == 0
@@ -398,8 +454,9 @@ def analyze_universe(
     for sym, raw_df in sorted(data_map.items()):
         df = compute_indicators(raw_df)
         last_dt = df.index[-1]
-        if last_dt < latest_market_date - pd.Timedelta(days=1):
-            # Ignore stocks whose latest bar is stale compared to the market
+
+        # FIX 1: Strict today-only candle check (no 1-day stale bars sneaking into fresh alerts)
+        if last_dt < latest_market_date:
             stale_symbols.append(f"{sym} ({last_dt.strftime('%Y-%m-%d')})")
             continue
 
@@ -413,6 +470,16 @@ def analyze_universe(
         open_p = float(curr["Open"])
         low_p = float(curr["Low"])
         high_p = float(curr["High"])
+        avg_turnover = 0.0 if pd.isna(curr["Turnover_20d"]) else float(curr["Turnover_20d"])
+        passes_liquidity = (cmp >= MIN_PRICE) and (avg_turnover >= min_turnover_inr)
+
+        if not passes_liquidity:
+            filtered_illiquid += 1
+            # Do not generate new buy/gap signals for penny/illiquid stocks;
+            # if already tracked in watchlist from an earlier run, still allow exit/broken/expiry cleanup.
+            if sym not in stocks_state:
+                continue
+
         ema9 = float(curr["EMA_9"]) if len(df) >= 9 else None
         ema15 = float(curr["EMA_15"]) if len(df) >= 15 else None
         ema20 = float(curr["EMA_20"]) if len(df) >= 20 else None
@@ -425,8 +492,8 @@ def analyze_universe(
         day_gain_pct = float(curr["Day_Gain_Pct"])
         close_pos = _candle_close_pos(curr)
 
-        # ---- Seed watchlist on very first run with last 10 trading days' gap-ups ----
-        if is_initial_seed and len(df) >= 3:
+        # ---- Seed watchlist on very first run with last 10 trading days' liquid gap-ups ----
+        if is_initial_seed and passes_liquidity and len(df) >= 3:
             lookback = df.iloc[-min(11, len(df)) : -1]
             gdays = lookback[(lookback["Open_Gap_Pct"] >= GAP_PCT) & (lookback["Day_Gain_Pct"] >= GAP_PCT)]
             if not gdays.empty:
@@ -446,8 +513,8 @@ def analyze_universe(
                         "last_alert": {},
                     }
 
-        # ---- 1. FRESH GAP-UP (Rule 1) ----
-        if open_gap_pct >= GAP_PCT and day_gain_pct >= GAP_PCT:
+        # ---- 1. FRESH GAP-UP (Rule 1 — liquid stocks only) ----
+        if passes_liquidity and open_gap_pct >= GAP_PCT and day_gain_pct >= GAP_PCT:
             prev_entry = stocks_state.get(sym, {})
             last_alert = prev_entry.get("last_alert", {})
             already_alerted = last_alert.get("fresh_gap_up") == dt_str
@@ -474,6 +541,7 @@ def analyze_universe(
                     "day_gain_pct": round(day_gain_pct, 2),
                     "gap_low": round(low_p, 2),
                     "vol_ratio": vol_ratio,
+                    "turnover_cr": round(avg_turnover / 1e7, 2),
                     "ema9": _safe_round(ema9),
                     "ema15": _safe_round(ema15),
                     "ema20": _safe_round(ema20),
@@ -544,10 +612,9 @@ def analyze_universe(
                         "trail_sl": round(low_p, 2),
                         "day_gain_pct": round(day_gain_pct, 2),
                     })
-                    # Keep tracking if still above gap_low (could reclaim EMA)
 
-            # Rules 2 & 3: Pullback touch OR Cross-UP above 9/15 EMA (skip if just triggered Rule 4 exit today)
-            if (not crossed_below_9) and ema9 is not None and ema15 is not None and days_tracked >= 1:
+            # Rules 2 & 3: Pullback touch OR Cross-UP above 9/15 EMA (liquid only & skip if Rule 4 exit fired today)
+            if passes_liquidity and (not crossed_below_9) and ema9 is not None and ema15 is not None and days_tracked >= 1:
                 tol = EMA_TOLERANCE_PCT / 100.0
                 touch_9 = (low_p <= ema9 * (1 + tol)) and (cmp >= ema9 * (1 - tol))
                 touch_15 = (low_p <= ema15 * (1 + tol)) and (cmp >= ema15 * (1 - tol))
@@ -603,7 +670,7 @@ def analyze_universe(
                             alerts["ema_touch"].append(payload)
 
         # ---- 4. OPTIONAL GENERAL NIFTY 500 9/15 EMA GOLDEN CROSS ----
-        if ENABLE_N500_EMA_CROSS and is_n500 and ema9 is not None and ema15 is not None:
+        if ENABLE_N500_EMA_CROSS and passes_liquidity and is_n500 and ema9 is not None and ema15 is not None:
             if prev_ema9 is not None and prev_ema15 is not None:
                 golden_9_15 = (prev_ema9 <= prev_ema15) and (ema9 > ema15)
                 if golden_9_15 and cmp > ema9:
@@ -630,24 +697,111 @@ def analyze_universe(
     alerts["n500_ema_cross"].sort(key=lambda x: -(x["vol_ratio"] or 0))
 
     watchlist["last_scan_date"] = latest_market_date.strftime("%Y-%m-%d")
-    return alerts, stale_symbols
+    return alerts, stale_symbols, filtered_illiquid
 
 
-# ------------------------- GOOGLE NEWS RSS (FREE, NO API KEY) -------------------------
-def parse_rss_headlines(xml_bytes: bytes, days: int = 7, limit: int = 2) -> list[dict[str, str]]:
+# ------------------------- GOOGLE NEWS RSS (CLEANED & FILTERED) -------------------------
+def _clean_company_name(company: str) -> str:
+    cleaned = LEGAL_SUFFIX_RE.sub("", company or "")
+    cleaned = re.sub(r"[&]", " ", cleaned)
+    cleaned = re.sub(r"\s+", " ", cleaned).strip(" ,.-")
+    return cleaned
+
+
+def _title_matches_company(title: str, symbol: str, company: str) -> bool:
+    t = title or ""
+    if NOISE_TITLE_RE.search(t):
+        return False
+
+    sym_u = symbol.upper()
+    # Special guard: "BSE" collides with the stock exchange name in unrelated IPO/listing headlines
+    if sym_u == "BSE":
+        if re.search(r"\b(?:bse,\s*nse|nse,\s*bse|nse\s+and\s+bse|bse\s+and\s+nse|listing\s+nod|gets\s+bse)\b", t, re.I):
+            return False
+        return bool(re.search(r"\b(?:bse\s+(?:ltd|limited|india|share|stock|options|exchange)|bse['’]s)\b", t, re.I))
+
+    # Exact ticker match for 4+ char symbols (e.g., JUBLINGREA, AVROIND, BELRISE)
+    if len(sym_u) >= 4 and re.search(rf"\b{re.escape(sym_u)}\b", t, re.I):
+        return True
+
+    # Build flexible company-name patterns
+    clean_name = _clean_company_name(company)
+    tokens = [tok for tok in re.findall(r"[A-Za-z0-9]+", clean_name) if tok]
+    if not tokens:
+        return False
+
+    # 1. Full cleaned name (spaces optional/flexible)
+    if len(tokens) >= 2:
+        full_pat = r"\b" + r"[\s.&'-]*".join(re.escape(tok) for tok in tokens) + r"\b"
+        if re.search(full_pat, t, re.I):
+            return True
+
+    # 2. First 2 tokens (or 3 if leading tokens are initials like "N K Industries" / "W H Brady")
+    prefix_tokens = tokens[:2]
+    if len(tokens) >= 3 and len(tokens[0]) <= 2 and len(tokens[1]) <= 2:
+        prefix_tokens = tokens[:3]
+    if len(prefix_tokens) >= 2:
+        p_pat = r"\b" + r"[\s.&'-]*".join(re.escape(tok) for tok in prefix_tokens) + r"\b"
+        if re.search(p_pat, t, re.I):
+            return True
+
+    # 3. Single distinctive first word (skip generic prefixes like Tata/Jubilant/India/Advanced)
+    first = tokens[0].lower()
+    if len(first) >= 5 and first not in GENERIC_PREFIXES:
+        if re.search(rf"\b{re.escape(first)}\b", t, re.I):
+            return True
+
+    return False
+
+
+def _build_news_query(symbol: str, company: str) -> str:
+    sym_u = symbol.upper()
+    if sym_u == "BSE":
+        return f'("BSE Ltd" OR "BSE Limited" OR "BSE share" OR "BSE options") when:{NEWS_DAYS}d'
+    clean_name = _clean_company_name(company)
+    if clean_name and clean_name.upper() != sym_u:
+        return f'("{clean_name}" OR "{sym_u}") (NSE OR share OR stock OR results OR order) when:{NEWS_DAYS}d'
+    return f'"{sym_u}" (NSE OR share OR stock) when:{NEWS_DAYS}d'
+
+
+def parse_rss_headlines(
+    xml_bytes: bytes,
+    days: int = 7,
+    limit: int = 2,
+    symbol: str = "",
+    company: str = "",
+) -> list[dict[str, Any]]:
     try:
         root = ET.fromstring(xml_bytes)
     except ET.ParseError:
         return []
 
     cutoff = datetime.now(IST) - timedelta(days=days)
-    items: list[tuple[datetime, dict[str, str]]] = []
+    items: list[tuple[datetime, dict[str, Any]]] = []
+    seen_titles: set[str] = set()
+
     for item in root.findall("./channel/item"):
         title = (item.findtext("title") or "").strip()
         pub_raw = (item.findtext("pubDate") or "").strip()
         source = (item.findtext("source") or "").strip()
         if not title:
             continue
+
+        # Strip trailing " - Publisher" if redundant
+        if source and title.endswith(f" - {source}"):
+            title = title[: -(len(source) + 3)].strip()
+
+        # Filter out SEO noise & unrelated roundup headlines
+        if NOISE_TITLE_RE.search(title):
+            continue
+        if symbol and not _title_matches_company(title, symbol, company):
+            continue
+
+        norm_key = re.sub(r"[^a-z0-9]+", " ", title.lower()).strip()
+        if norm_key in seen_titles:
+            continue
+        seen_titles.add(norm_key)
+
         try:
             pub_dt = parsedate_to_datetime(pub_raw)
             if pub_dt.tzinfo is None:
@@ -659,23 +813,25 @@ def parse_rss_headlines(xml_bytes: bytes, days: int = 7, limit: int = 2) -> list
         if pub_ist < cutoff:
             continue
 
-        # Strip trailing " - Publisher" from Google News title if redundant
-        if source and title.endswith(f" - {source}"):
-            title = title[: -(len(source) + 3)].strip()
-
         age_hours = max(0, int((datetime.now(IST) - pub_ist).total_seconds() // 3600))
         age_str = f"{age_hours}h ago" if age_hours < 48 else f"{age_hours // 24}d ago"
-        risk_flag = bool(RISK_KEYWORDS.search(title))
-        items.append((pub_ist, {"title": title[:110], "source": source, "age": age_str, "risk": risk_flag}))
+        is_risk = bool(RISK_KEYWORDS.search(title))
+        is_catalyst = (not is_risk) and bool(CATALYST_KEYWORDS.search(title))
+
+        items.append((pub_ist, {
+            "title": title[:120],
+            "source": source,
+            "age": age_str,
+            "risk": is_risk,
+            "catalyst": is_catalyst,
+        }))
 
     items.sort(key=lambda x: x[0], reverse=True)
     return [x[1] for x in items[:limit]]
 
 
-def fetch_stock_news(symbol: str, company: str) -> list[dict[str, str]]:
-    # Clean noisy suffixes like "Limited" for better RSS hits
-    clean_name = re.sub(r"\b(Limited|Ltd\.?|India)\b", "", company, flags=re.IGNORECASE).strip()
-    query = f'"{clean_name}" OR "{symbol}" NSE stock when:{NEWS_DAYS}d' if clean_name and clean_name != symbol else f"{symbol} NSE share when:{NEWS_DAYS}d"
+def fetch_stock_news(symbol: str, company: str) -> list[dict[str, Any]]:
+    query = _build_news_query(symbol, company)
     url = (
         "https://news.google.com/rss/search?q="
         + urllib.parse.quote_plus(query)
@@ -684,7 +840,7 @@ def fetch_stock_news(symbol: str, company: str) -> list[dict[str, str]]:
     try:
         r = requests.get(url, headers={"User-Agent": NSE_HEADERS["User-Agent"]}, timeout=10)
         if r.status_code == 200:
-            return parse_rss_headlines(r.content, days=NEWS_DAYS, limit=2)
+            return parse_rss_headlines(r.content, days=NEWS_DAYS, limit=2, symbol=symbol, company=company)
     except requests.RequestException:
         pass
     return []
@@ -694,7 +850,7 @@ def attach_news(alerts: dict[str, list[dict[str, Any]]]) -> None:
     if DRY_RUN or MAX_NEWS_LOOKUPS <= 0:
         return
     lookups = 0
-    seen: dict[str, list[dict[str, str]]] = {}
+    seen: dict[str, list[dict[str, Any]]] = {}
     for bucket in ("fresh_gap_up", "ema_bounce", "ema_touch", "ema_exit"):
         for row in alerts[bucket]:
             sym = row["symbol"]
@@ -723,15 +879,35 @@ def _fmt_vol(v: float | None) -> str:
     return f"Vol: {v:.2f}x{tag}"
 
 
-def _fmt_news_html(news: list[dict[str, str]]) -> str:
+def _fmt_news_html(news: list[dict[str, Any]]) -> str:
     if not news:
         return ""
     lines = []
     for n in news:
-        prefix = "⚠️ " if n["risk"] else "📰 "
+        if n["risk"]:
+            prefix = "⚠️ "
+        elif n.get("catalyst"):
+            prefix = "✅ "
+        else:
+            prefix = "📰 "
         src = f" ({html.escape(n['source'])}, {n['age']})" if n["source"] else f" ({n['age']})"
         lines.append(f"  {prefix}{html.escape(n['title'])}{src}")
     return "\n" + "\n".join(lines)
+
+
+def _fmt_news_md(news: list[dict[str, Any]]) -> str:
+    if not news:
+        return "-"
+    parts = []
+    for n in news:
+        if n["risk"]:
+            prefix = "RISK: "
+        elif n.get("catalyst"):
+            prefix = "CATALYST: "
+        else:
+            prefix = ""
+        parts.append(f"{prefix}{n['title']} ({n['age']})")
+    return " ; ".join(parts).replace("|", "/")
 
 
 def build_telegram_text(
@@ -741,17 +917,17 @@ def build_telegram_text(
     active_watchlist_count: int,
 ) -> str:
     lines: list[str] = []
-    lines.append(f"<b>📊 NSE Gap-Up &amp; 9/15 EMA Report</b>")
+    lines.append("<b>📊 NSE Gap-Up &amp; 9/15 EMA Report</b>")
     lines.append(f"🗓 Candle: <b>{html.escape(audit['candle_date'])}</b> | Run: {html.escape(audit['run_ist'])}")
     lines.append(
         f"🔍 Source: {html.escape(audit['source'])}\n"
-        f"✅ OK: <b>{audit['ok']}</b> | ❌ Failed: <b>{audit['failed']}</b> | "
-        f"⏳ Stale: <b>{audit['stale']}</b> | 👀 Tracking: <b>{active_watchlist_count}</b>"
+        f"✅ OK: <b>{audit['ok']}</b> | 🚫 Filtered: <b>{audit['filtered']}</b> | "
+        f"❌ Failed: <b>{audit['failed']}</b> | ⏳ Stale: <b>{audit['stale']}</b> | "
+        f"👀 Tracking: <b>{active_watchlist_count}</b>"
     )
     for w in warnings:
         lines.append(f"<i>{html.escape(w)}</i>")
 
-    # 1. Fresh Gap-Ups
     fg = alerts["fresh_gap_up"]
     lines.append(f"\n<b>🚀 1. FRESH GAP-UP (+{GAP_PCT:.1f}% Open &amp; Close): {len(fg)}</b>")
     if fg:
@@ -765,7 +941,6 @@ def build_telegram_text(
     else:
         lines.append("  None today.")
 
-    # 2. EMA Bounce / Cross-UP
     eb = alerts["ema_bounce"]
     lines.append(f"\n<b>🟢 2. EMA BOUNCE / CROSS↑ (BUY ZONE): {len(eb)}</b>")
     if eb:
@@ -780,7 +955,6 @@ def build_telegram_text(
     else:
         lines.append("  None today.")
 
-    # 3. EMA Touch (Watch closely)
     et = alerts["ema_touch"]
     lines.append(f"\n<b>🟡 3. AT 9/15 EMA ZONE (WATCH CANDLE): {len(et)}</b>")
     if et:
@@ -793,7 +967,6 @@ def build_telegram_text(
     else:
         lines.append("  None today.")
 
-    # 4. Rule 4 Exit / 9 EMA Cross Below
     ex = alerts["ema_exit"]
     gb = alerts["gap_broken"]
     lines.append(f"\n<b>🔴 4. 9 EMA EXIT / TRAIL SL: {len(ex)} | GAP BROKEN: {len(gb)}</b>")
@@ -811,7 +984,6 @@ def build_telegram_text(
     if not ex and not gb:
         lines.append("  None today.")
 
-    # 5. Optional Nifty 500 9/15 EMA Golden Cross
     if ENABLE_N500_EMA_CROSS:
         nc = alerts["n500_ema_cross"]
         lines.append(f"\n<b>⚡ 5. NIFTY 500 — 9x15 EMA CROSS↑: {len(nc)}</b>")
@@ -859,7 +1031,7 @@ def split_telegram_chunks(text: str, max_len: int = 3800) -> list[str]:
 
 def send_telegram(text: str) -> None:
     if not TELEGRAM_BOT_TOKEN or not TELEGRAM_CHAT_ID:
-        print("Telegram secrets not set; skipping Telegram push (check REPORT.md / Step Summary).")
+        print("Telegram secrets not set; skipping Telegram push (check REPORT.md / GitHub Issue).")
         return
     if DRY_RUN:
         print("DRY_RUN=true; skipping Telegram API call.")
@@ -905,7 +1077,8 @@ def write_markdown_report(
     md.append(f"# NSE Gap-Up & 9/15 EMA Daily Report ({audit['candle_date']})")
     md.append(
         f"**Run Time:** {audit['run_ist']} | **Universe:** {audit['source']} | "
-        f"**OK:** {audit['ok']} | **Failed:** {audit['failed']} | **Stale:** {audit['stale']} | "
+        f"**OK:** {audit['ok']} | **Filtered (<₹{MIN_PRICE:.0f} or <₹{MIN_AVG_TURNOVER_LAKHS:.0f}L):** {audit['filtered']} | "
+        f"**Failed:** {audit['failed']} | **Stale:** {audit['stale']} | "
         f"**Active Watchlist:** {len(watchlist.get('stocks', {}))}"
     )
     if warnings:
@@ -925,11 +1098,7 @@ def write_markdown_report(
                 if k == "n500":
                     v = "N500" if v else "Other"
                 elif k == "news":
-                    news = r.get("news") or []
-                    v = " ; ".join(
-                        ("RISK: " if n["risk"] else "") + f"{n['title']} ({n['age']})" for n in news
-                    ) or "-"
-                    v = v.replace("|", "/")
+                    v = _fmt_news_md(r.get("news") or [])
                 vals.append(str(v) if v is not None else "-")
             md.append("| " + " | ".join(vals) + " |")
 
@@ -963,7 +1132,6 @@ def write_markdown_report(
             ("EMA9", "ema9"), ("EMA15", "ema15"), ("EMA50", "ema50"), ("EMA200", "ema200"), ("VolX", "vol_ratio"),
         ])
 
-    # Active watchlist snapshot
     wl_rows = [
         {"symbol": s, **info}
         for s, info in sorted(watchlist.get("stocks", {}).items(), key=lambda kv: kv[1]["gap_date"], reverse=True)
@@ -983,7 +1151,6 @@ def write_markdown_report(
     report_text = "\n".join(md) + "\n"
     REPORT_PATH.write_text(report_text, encoding="utf-8")
 
-    # Write CSV audit
     with FAILED_CSV_PATH.open("w", newline="", encoding="utf-8") as f:
         w = csv.writer(f)
         w.writerow(["Symbol", "Reason"])
@@ -1004,11 +1171,12 @@ def main() -> None:
     if not data_map:
         raise RuntimeError("Zero stock data downloaded from Yahoo Finance! Failing workflow to trigger alert.")
 
-    # Use mode (most common) latest bar date as today's market candle date
     last_dates = pd.Series([df.index[-1] for df in data_map.values()])
     latest_market_date = last_dates.mode().iloc[0]
 
-    alerts, stale_list = analyze_universe(data_map, nifty500_set, company_names, watchlist, latest_market_date)
+    alerts, stale_list, filtered_illiquid = analyze_universe(
+        data_map, nifty500_set, company_names, watchlist, latest_market_date
+    )
     attach_news(alerts)
 
     audit = {
@@ -1017,6 +1185,7 @@ def main() -> None:
         "source": source_label,
         "total": len(symbols),
         "ok": len(data_map),
+        "filtered": filtered_illiquid,
         "failed": len(failed_map),
         "stale": len(stale_list),
         "failed_sample": sorted(failed_map.keys()),
@@ -1028,13 +1197,15 @@ def main() -> None:
     tg_text = build_telegram_text(alerts, audit, warnings, len(watchlist.get("stocks", {})))
     send_telegram(tg_text)
 
-    # GitHub Step Summary (viewable directly in GitHub Mobile app!)
     summary_file = os.getenv("GITHUB_STEP_SUMMARY")
     if summary_file:
         with open(summary_file, "a", encoding="utf-8") as sf:
             sf.write(report_md)
 
-    print(f"Done! OK={audit['ok']}, Failed={audit['failed']}, Stale={audit['stale']}")
+    print(
+        f"Done! OK={audit['ok']}, Filtered={audit['filtered']}, "
+        f"Failed={audit['failed']}, Stale={audit['stale']}"
+    )
     print(
         f"Alerts -> GapUp:{len(alerts['fresh_gap_up'])} | "
         f"Bounce:{len(alerts['ema_bounce'])} | Touch:{len(alerts['ema_touch'])} | "
