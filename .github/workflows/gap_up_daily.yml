@@ -7,16 +7,28 @@ on:
         description: "ALL_NSE (2400+ EQ) or NIFTY500 (faster)"
         required: false
         default: "NIFTY500"
-      min_gap_vol_ratio:
-        description: "Min Gap-Day Vol Ratio (0.0 = exact reel rules, 1.5 = volume filter)"
+      capital:
+        description: "Starting capital in INR (e.g., 100000 or 500000)"
         required: false
-        default: "0.0"
+        default: "100000"
+      max_slots:
+        description: "Max concurrent positions"
+        required: false
+        default: "10"
+      max_init_risk_pct:
+        description: "Max Initial SL Risk % guard (default 8.0)"
+        required: false
+        default: "8.0"
+      max_gap_vol_ratio:
+        description: "Climax Gap-Day VolX cap (default 7.0)"
+        required: false
+        default: "7.0"
       start_date:
-        description: "Start date YYYY-MM-DD (blank = last 12 months)"
+        description: "Start date YYYY-MM-DD"
         required: false
         default: "2026-01-01"
       end_date:
-        description: "End date YYYY-MM-DD (blank = latest candle)"
+        description: "End date YYYY-MM-DD"
         required: false
         default: "2026-12-31"
 
@@ -47,30 +59,38 @@ jobs:
       - name: Install dependencies
         run: pip install -r requirements.txt
 
-      - name: Run 1-Year Historical Backtest
+      - name: Run 1-Year Portfolio Backtest (v2)
         env:
           SCAN_MODE: ${{ github.event.inputs.scan_mode || 'NIFTY500' }}
+          PORTFOLIO_CAPITAL: ${{ github.event.inputs.capital || '100000' }}
+          MAX_SLOTS: ${{ github.event.inputs.max_slots || '10' }}
+          RISK_PER_TRADE_PCT: "1.0"
+          MAX_INIT_RISK_PCT: ${{ github.event.inputs.max_init_risk_pct || '8.0' }}
+          MAX_GAP_VOL_RATIO: ${{ github.event.inputs.max_gap_vol_ratio || '7.0' }}
+          PARTIAL_TP_1_PCT: "15.0"
+          PARTIAL_TP_2_PCT: "20.0"
+          PARTIAL_EXIT_FRAC: "0.50"
+          MOVE_SL_TO_BE_AFTER_TP: "true"
           GAP_PCT: "5.0"
           EMA_TOLERANCE_PCT: "1.5"
           MAX_WAIT_DAYS: "15"
-          MIN_GAP_VOL_RATIO: ${{ github.event.inputs.min_gap_vol_ratio || '0.0' }}
           MIN_PRICE: "20.0"
           MIN_AVG_TURNOVER_LAKHS: "50.0"
           ENTRY_MODE: "NEXT_OPEN"
           ROUND_TRIP_COST_PCT: "0.30"
-          START_DATE: ${{ github.event.inputs.start_date || '' }}
-          END_DATE: ${{ github.event.inputs.end_date || '' }}
+          START_DATE: ${{ github.event.inputs.start_date || '2026-01-01' }}
+          END_DATE: ${{ github.event.inputs.end_date || '2026-12-31' }}
         run: python backtest_1yr.py
 
-      - name: Save backtest CSV & Markdown report
+      - name: Save backtest CSVs & Markdown report
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add BACKTEST_1YR.md backtest_1yr_trades.csv failed_backtest_symbols.csv
+          git add BACKTEST_1YR.md backtest_1yr_trades.csv backtest_portfolio_scenarios.csv failed_backtest_symbols.csv
           if git diff --cached --quiet; then
             echo "No backtest changes to commit."
           else
-            git commit -m "chore: 1-year gap-up backtest report [skip ci]"
+            git commit -m "chore: 1-year portfolio backtest v2 [skip ci]"
             git pull --rebase
             git push
           fi
@@ -89,13 +109,12 @@ jobs:
             const repo = context.repo.repo;
             const branch = (context.ref || 'refs/heads/main').replace('refs/heads/', '');
 
-            const tradesM = report.match(/Total Trades \(Closed \/ Open EOD\) \| \*\*(\d+)\*\*/);
-            const winM = report.match(/Win Rate \| \*\*([\d.]+)%\*\*/);
-            const avgM = report.match(/Avg Net Return \/ Trade \| \*\*([+\-\d.]+)%\*\*/);
-            const pfM = report.match(/Profit Factor \| \*\*([\d.]+)\*\*/);
+            const bestM = report.match(/Highest ROI = \*\*`[^`]+`\*\* \(`([+\-\d.]+)%`, Max DD `([+\-\d.]+)%`\)/);
+            const baseM = report.match(/Baseline Reel Rules = `([+\-\d.]+)%` \(Max DD `([+\-\d.]+)%`/);
 
-            const title = `📈 1-Yr Backtest | Trades: ${tradesM ? tradesM[1] : 0} | Win: ${winM ? winM[1] : 0}% | Avg: ${avgM ? avgM[1] : 0}% | PF: ${pfM ? pfM[1] : 0}`;
+            const title = `📊 1-Yr Portfolio v2 | Best: ${bestM ? bestM[1] : '?'}% (DD ${bestM ? bestM[2] : '?'}%) vs Base: ${baseM ? baseM[1] : '?'}%`;
             const reportUrl = `https://github.com/${owner}/${repo}/blob/${branch}/BACKTEST_1YR.md`;
+            const scenUrl = `https://github.com/${owner}/${repo}/blob/${branch}/backtest_portfolio_scenarios.csv`;
             const csvUrl = `https://github.com/${owner}/${repo}/blob/${branch}/backtest_1yr_trades.csv`;
 
             const MAX_BODY = 58000;
@@ -104,8 +123,8 @@ jobs:
               : report;
 
             const body = [
-              `@${owner} — 1-Year Gap-Up & 9/15 EMA Backtest complete.`,
-              `[Full BACKTEST_1YR.md](${reportUrl}) · [Excel CSV (all trades)](${csvUrl})`,
+              `@${owner} — 1-Year 10-Slot Portfolio Backtest (v2) complete.`,
+              `[BACKTEST_1YR.md](${reportUrl}) · [Scenarios CSV](${scenUrl}) · [All Trades CSV](${csvUrl})`,
               '',
               '---',
               '',
