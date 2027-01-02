@@ -1,0 +1,78 @@
+# Full Technical Details — 2027-01-01
+**Run:** 2027-01-02 14:33 IST | **Universe:** ALL_NSE_EQ (2473) | **OK:** 2428 | **Filtered:** 844 | **Failed:** 45 | **Stale:** 0 | **Watchlist:** 43
+**Reason Sources:** NSE Filings: `OK (3211)` | NSE Cal: `OK (105)` | NSE RSS: `-` | YF Cal: `0` | News RSS: `0` | Macro Day: `NO`
+
+## All Fresh Gap-Ups (Group 1) (0)
+_None today._
+
+## All Pullback & EMA Najik (Group 2) (0)
+_None today._
+
+## 9 EMA Cross Below (Exit / Trail SL) (0)
+_None today._
+
+## Gap-Low Broken (Removed) (0)
+_None today._
+
+## Nifty 500 — 9x15 EMA Golden Cross (9)
+| Symbol | CMP | Day% | EMA9 | EMA15 | EMA50 | EMA200 | VolX |
+|---|---|---|---|---|---|---|---|
+| AFFLE | 1681.1 | 9.39 | 1566.21 | 1558.9 | 1552.74 | 1556.79 | 5.46x |
+| DEEPAKNTR | 1623.4 | 1.62 | 1594.68 | 1594.32 | 1586.21 | 1614.5 | 0.83x |
+| ABBOTINDIA | 27360.0 | -0.11 | 27086.28 | 27070.19 | 26852.18 | 26639.87 | 0.81x |
+| GLAND | 3378.3 | 0.04 | 3359.22 | 3357.72 | 3267.96 | 2733.76 | 0.58x |
+| HBLENGINE | 743.0 | 0.62 | 736.3 | 736.25 | 749.05 | 765.72 | 0.47x |
+| HDFCAMC | 2677.0 | -0.35 | 2669.83 | 2669.3 | 2611.97 | 2560.0 | 0.37x |
+| NUVAMA | 1794.8 | 0.42 | 1778.08 | 1777.94 | 1782.3 | 1683.04 | 0.34x |
+| BBOX | 1051.1 | 2.71 | 1027.89 | 1026.48 | 959.88 | 824.61 | 0.33x |
+| BALRAMCHIN | 681.9 | -0.94 | 661.64 | 660.66 | 660.01 | 606.42 | 0.32x |
+
+## Active Gap-Up Watchlist (43)
+| Symbol | Status | GapDate | Days+ | GapVol | GapLow | SwingLow | Saved Reason |
+|---|---|---|---|---|---|---|---|
+| ABMINTLLTD | WATCH_PULLBACK | 2027-01-01 | 0 | 8.29x | 42.0 | 42.0 | - |
+| ADVIKCA | WATCH_PULLBACK | 2027-01-01 | 0 | 1.62x | 0.8 | 0.8 | - |
+| BAJEL | WATCH_PULLBACK | 2027-01-01 | 0 | 19.09x | 130.75 | 130.75 | - |
+| BANARBEADS | WATCH_PULLBACK | 2027-01-01 | 0 | 0.99x | 112.0 | 112.0 | - |
+| BCONCEPTS | WATCH_PULLBACK | 2027-01-01 | 0 | 0.25x | 89.12 | 89.12 | - |
+| KIRANVYPAR | WATCH_PULLBACK | 2027-01-01 | 0 | 1.21x | 198.25 | 198.25 | - |
+| MITSU | WATCH_PULLBACK | 2027-01-01 | 0 | 0.51x | 156.07 | 156.07 | - |
+| SHIVAMAUTO | WATCH_PULLBACK | 2027-01-01 | 0 | 0.43x | 10.62 | 10.62 | - |
+| VIKASECO | WATCH_PULLBACK | 2027-01-01 | 0 | 1.25x | 0.81 | 0.81 | - |
+| VLEGOV | WATCH_PULLBACK | 2027-01-01 | 0 | 1.22x | 6.21 | 6.21 | - |
+| ASSAMENT | WATCH_PULLBACK | 2026-12-31 | 1 | 8.57x | 829.9 | 829.9 | - |
+| ASTAR | WATCH_PULLBACK | 2026-12-31 | 1 | 1.32x | 620.0 | 616.0 | - |
+| GYFTR | WATCH_PULLBACK | 2026-12-31 | 1 | 4.77x | 175.0 | 175.0 | - |
+| HINDCOPPER | ACTIVE_HOLD | 2026-12-31 | 1 | 10.15x | 368.15 | 363.8 | - |
+| LANCORHOL | WATCH_PULLBACK | 2026-12-31 | 1 | 2.93x | 28.31 | 28.31 | - |
+| MCL | WATCH_PULLBACK | 2026-12-31 | 1 | 6.54x | 46.5 | 46.5 | - |
+| POLYCAB | WATCH_PULLBACK | 2026-12-31 | 1 | 6.48x | 7140.5 | 7140.5 | - |
+| SHEMAROO | ACTIVE_HOLD | 2026-12-31 | 1 | 6.99x | 78.55 | 76.12 | - |
+| TIERAMET | WATCH_PULLBACK | 2026-12-31 | 1 | 3.12x | 240.0 | 230.0 | - |
+| WHBRADY | WATCH_PULLBACK | 2026-12-31 | 1 | 0.48x | 499.0 | 499.0 | - |
+| NDLVENTURE | WATCH_PULLBACK | 2026-12-30 | 2 | 2.41x | 117.47 | 117.47 | - |
+| NKIND | ACTIVE_HOLD | 2026-12-30 | 2 | 1.14x | 57.0 | 55.1 | - |
+| PANCHMAHQ | WATCH_PULLBACK | 2026-12-30 | 2 | 4.33x | 226.0 | 226.0 | - |
+| MOTISONS | WATCH_PULLBACK | 2026-12-29 | 3 | 1.34x | 7.3 | 7.24 | - |
+| PREMEXPLN | WATCH_PULLBACK | 2026-12-29 | 3 | 18.63x | 566.3 | 535.55 | - |
+| BONLON | ACTIVE_HOLD | 2026-12-28 | 4 | 11.16x | 27.7 | 27.7 | - |
+| CORDSCABLE | WATCH_PULLBACK | 2026-12-28 | 4 | 5.81x | 291.4 | 276.2 | - |
+| GRAVISSHO | WATCH_PULLBACK | 2026-12-28 | 4 | 0.02x | 28.55 | 28.5 | - |
+| SHARDUL | WATCH_PULLBACK | 2026-12-28 | 4 | 0.14x | 43.02 | 40.41 | - |
+| JUBLINGREA | ACTIVE_HOLD | 2026-12-24 | 5 | 17.25x | 620.9 | 606.1 | - |
+| AARNAV | ACTIVE_HOLD | 2026-12-23 | 6 | 0.2x | 34.5 | 32.25 | - |
+| CGCL | WATCH_PULLBACK | 2026-12-23 | 6 | 7.66x | 209.0 | 208.36 | - |
+| INDOTECH | WATCH_PULLBACK | 2026-12-23 | 6 | 2.97x | 2057.4 | 2057.0 | - |
+| PBMPOLY | WATCH_PULLBACK | 2026-12-23 | 6 | 0.3x | 66.0 | 61.1 | - |
+| SECURKLOUD | WATCH_PULLBACK | 2026-12-23 | 6 | 0.73x | 9.9 | 9.9 | - |
+| ADVENZYMES | ACTIVE_HOLD | 2026-12-21 | 8 | 6.42x | 303.0 | 290.25 | - |
+| AVROIND | ACTIVE_HOLD | 2026-12-21 | 8 | 4.57x | 4.78 | 4.78 | - |
+| BELRISE | WATCH_PULLBACK | 2026-12-21 | 8 | 15.03x | 250.0 | 250.0 | - |
+| JAGSNPHARM | ACTIVE_HOLD | 2026-12-21 | 8 | 13.69x | 204.99 | 204.2 | - |
+| LPDC | ACTIVE_HOLD | 2026-12-21 | 8 | 2.47x | 5.1 | 5.07 | - |
+| MADHUCON | WATCH_PULLBACK | 2026-12-21 | 8 | 0.73x | 4.7 | 4.5 | - |
+| BSE | ACTIVE_HOLD | 2026-12-18 | 9 | 3.93x | 4078.8 | 3966.0 | - |
+| OCCLLTD | WATCH_PULLBACK | 2026-12-18 | 9 | 7.15x | 135.37 | 133.23 | - |
+
+## Failed Symbols (45)
+ACEVECTOR, ANJALILAB, AONESTEELS, APPLCONTNR, ATOMBERG, BCSSL, BONFIG, CARLINDIA, CRYSTALCP, ELEVATE, ENCUBE, FIBE, FUSIONCX, GERMAN, GUJVICTORY, HOTELPOLO, INCRDFIN, INTEGRIS, JKSHAH, LALBABA, MAHACOAL, MATANGI, MEHTAHITEC, MILEGEARS, MONOMARK, NITYAS, ORIENTCABL, PRISMOYO, SDE, SFCTECH
